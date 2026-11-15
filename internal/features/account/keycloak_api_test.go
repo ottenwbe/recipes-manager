@@ -6,6 +6,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -47,7 +48,7 @@ var _ = Describe("Keycloak API", func() {
 		It("disables keycloak endpoints endpoints (by default)", func() {
 
 			AddAuthAPIsToHandler(handler, database)
-			appServer = server.NewServerWithAddress(":8090", handler)
+			appServer = server.NewServerWithAddress(handler)
 			appServer.Run()
 			time.Sleep(500 * time.Millisecond)
 
@@ -55,6 +56,27 @@ var _ = Describe("Keycloak API", func() {
 
 			Expect(err).To(BeNil())
 			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+		})
+	})
+
+	Context("Auth Status", func() {
+		It("returns disabled status when keycloak is disabled", func() {
+			AddAuthAPIsToHandler(handler, database)
+			appServer = server.NewServerWithAddress(handler)
+			appServer.Run()
+			time.Sleep(500 * time.Millisecond)
+
+			resp, err := http.Get("http://localhost:8090/api/v1/auth/status")
+
+			Expect(err).To(BeNil())
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+
+			var status AuthStatusResponse
+			err = json.NewDecoder(resp.Body).Decode(&status)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(status.KeycloakEnabled).To(BeFalse())
+			Expect(status.Authenticated).To(BeFalse())
+			resp.Body.Close()
 		})
 	})
 

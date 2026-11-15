@@ -79,6 +79,26 @@ const docTemplate = `{
                 }
             }
         },
+        "/auth/status": {
+            "get": {
+                "description": "Returns the authentication status, i.e. whether the Keycloak authentication is enabled and whether the current request is authenticated",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Get the authentication status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/account.AuthStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Returns the health status of the service",
@@ -543,6 +563,17 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "account.AuthStatusResponse": {
+            "type": "object",
+            "properties": {
+                "authenticated": {
+                    "type": "boolean"
+                },
+                "keycloakEnabled": {
+                    "type": "boolean"
+                }
+            }
+        },
         "models.Ingredients": {
             "type": "object",
             "properties": {
