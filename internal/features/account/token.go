@@ -35,10 +35,13 @@ import (
 )
 
 const cookieTokenName = "token"
+const refreshTokenCookieName = "refreshToken"
 
 // Token document
 type Token struct {
 	Token string `json:"token"`
+	// RefreshToken is the token that is used to refresh the access token
+	RefreshToken string `json:"refresh_token,omitempty"`
 }
 
 // NewToken document is created
@@ -87,6 +90,10 @@ func WriteTokenToCookie(c *server.APICallContext, oauth2Config *oauth2.Config, p
 		log.WithField("Token", "WriteTokenToCookie").Error(err)
 	} else {
 		c.SetCookie(cookieTokenName, token.Token, 3600, "/", "", true, true)
+	}
+
+	if len(token.RefreshToken) > 0 {
+		c.SetCookie(refreshTokenCookieName, token.RefreshToken, int(server.AuthRefreshTokenCookieMaxAge), "/", "", true, true)
 	}
 
 	log.Debugf("Cookie value: %s \n", idToken)

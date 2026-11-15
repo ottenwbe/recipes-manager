@@ -36,7 +36,7 @@ var _ = BeforeSuite(func() {
 	Expect(err).ToNot(HaveOccurred())
 	err = AddRecipesAPIToHandler(handler, recipes)
 	Expect(err).ToNot(HaveOccurred())
-	appServer = server.NewServerWithAddress(":8080", handler)
+	appServer = server.NewServerWithAddress(handler)
 	appServer.Run()
 	time.Sleep(500 * time.Millisecond)
 })
