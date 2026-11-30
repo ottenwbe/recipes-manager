@@ -175,47 +175,6 @@ func (g *ginRoutes) Path() string {
 	return g.rg.BasePath()
 }
 
-func (g *ginHandler) corsMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
-		allowOrigin := g.corsOrigin
-
-		// The CORS specification does not allow combining a wildcard origin with
-		// credentials. If a wildcard is configured, echo back the request origin
-		// instead so that credentialed cross-origin requests remain valid.
-		if allowOrigin == "*" {
-			allowOrigin = origin
-			if allowOrigin == "" {
-				allowOrigin = "*"
-			}
-		}
-
-		allowed := true
-		if allowOrigin != "*" && origin != "" && origin != allowOrigin {
-			allowed = false
-		}
-
-		if !allowed {
-			c.AbortWithStatus(http.StatusForbidden)
-			return
-		}
-
-		c.Writer.Header().Set("Access-Control-Allow-Origin", allowOrigin)
-		if allowOrigin != "*" {
-			c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		}
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, PATCH, POST, PUT, DELETE")
-
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(http.StatusNoContent)
-			return
-		}
-
-		c.Next()
-	}
-}
-
 // securityHeadersMiddleware adds security-related HTTP headers
 func (g *ginHandler) securityHeadersMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
