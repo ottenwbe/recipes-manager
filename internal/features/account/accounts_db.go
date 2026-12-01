@@ -8,6 +8,7 @@ import (
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/db"
+	"github.com/ottenwbe/recipes-manager/models"
 	"github.com/sirupsen/logrus"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -51,7 +52,7 @@ func NewMongoAccountService(database db.DB) *MongoAccountService {
 }
 
 // DeleteAccountByID deletes an account indefinitely
-func (db *MongoAccountService) DeleteAccountByID(id AccID) error {
+func (db *MongoAccountService) DeleteAccountByID(id models.AccID) error {
 	collection := db.getAccountsCollection()
 	ctx, cancel := db.ctx()
 	defer cancel()
@@ -75,10 +76,10 @@ func (db *MongoAccountService) DeleteAccountByName(name string) error {
 }
 
 // NewAccount stores the account information in a db
-func (db *MongoAccountService) NewAccount(name string, t Type) (*Account, error) {
+func (db *MongoAccountService) NewAccount(name string, t models.Type) (*models.Account, error) {
 	collection := db.getAccountsCollection()
 
-	acc := NewAccount(name, t)
+	acc := models.NewAccount(name, t)
 
 	ctx, cancel := db.ctx()
 	defer cancel()
@@ -90,9 +91,9 @@ func (db *MongoAccountService) NewAccount(name string, t Type) (*Account, error)
 }
 
 // FindAccount by Name
-func (db *MongoAccountService) FindAccount(name string) (*Account, error) {
+func (db *MongoAccountService) FindAccount(name string) (*models.Account, error) {
 	collection := db.getAccountsCollection()
-	var result Account
+	var result models.Account
 
 	ctx, cancel := db.ctx()
 	defer cancel()

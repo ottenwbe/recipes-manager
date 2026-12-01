@@ -10,6 +10,7 @@ import (
 	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/db"
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
+	"github.com/ottenwbe/recipes-manager/models"
 	"github.com/sirupsen/logrus"
 )
 
@@ -42,15 +43,15 @@ var _ = Describe("Account DB", func() {
 		accountName := "test_create_account"
 
 		It("while not throwing an error", func() {
-			acc, err := mongoDatabase.NewAccount(accountName, account.KEYCLOAK)
+			acc, err := mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
 
 			Expect(err).To(BeNil())
 			Expect(acc.Name).To(Equal(accountName))
 		})
 
 		It("cannot create an entry twice", func() {
-			_, _ = mongoDatabase.NewAccount(accountName, account.KEYCLOAK)
-			_, err = mongoDatabase.NewAccount(accountName, account.KEYCLOAK)
+			_, _ = mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
+			_, err = mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
 
 			Expect(err).ToNot(BeNil())
 		})
@@ -61,7 +62,7 @@ var _ = Describe("Account DB", func() {
 		accountName := "test_find_acc"
 
 		It("that has been stored beforehand", func() {
-			a, _ := mongoDatabase.NewAccount(accountName, account.KEYCLOAK)
+			a, _ := mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
 
 			logrus.Info(json.Marshal(a))
 
@@ -78,7 +79,7 @@ var _ = Describe("Account DB", func() {
 		accountName := "test_del_acc"
 
 		It("a stored account by a ID", func() {
-			idAccount, _ := mongoDatabase.NewAccount(accountName, account.KEYCLOAK)
+			idAccount, _ := mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
 			_ = mongoDatabase.DeleteAccountByID(idAccount.ID)
 			foundAcc, err := mongoDatabase.FindAccount(accountName)
 
@@ -87,7 +88,7 @@ var _ = Describe("Account DB", func() {
 		})
 
 		It("a stored account by a name", func() {
-			_, err = mongoDatabase.NewAccount(accountName, account.KEYCLOAK)
+			_, err = mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
 			_ = mongoDatabase.DeleteAccountByName(accountName)
 			foundAcc, err := mongoDatabase.FindAccount(accountName)
 

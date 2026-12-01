@@ -13,6 +13,7 @@ import (
 	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/db"
 	"github.com/ottenwbe/recipes-manager/internal/server"
+	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
 )
@@ -242,7 +243,7 @@ func (a *AuthKeyCloakAPI) tryStoreAccountIfSignup(idTokenClaim *IDTokenClaim, cu
 	log.Infof("Signup request %v", currentState.Signup)
 
 	if currentState.Signup {
-		_, err := a.db.NewAccount(idTokenClaim.Email, KEYCLOAK)
+		_, err := a.db.NewAccount(idTokenClaim.Email, models.KEYCLOAK)
 		if err != nil {
 			log.Error("Account was already saved", err)
 		}
