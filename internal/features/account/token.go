@@ -4,6 +4,7 @@ package account
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -11,9 +12,6 @@ import (
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
 )
-
-const cookieTokenName = "token"
-const refreshTokenCookieName = "refreshToken"
 
 // Token document
 type Token struct {
@@ -36,7 +34,7 @@ type IDTokenClaim struct {
 
 // GetTokenFromCookie returns the token or an error
 func GetTokenFromCookie(c *server.APICallContext, provider *oidc.Provider, config *oauth2.Config) (*Token, error) {
-	cookie, err := c.Cookie(cookieTokenName)
+	cookie, err := c.Cookie(server.AuthTokenCookieName)
 
 	if err != nil {
 		return nil, err
@@ -57,7 +55,16 @@ func GetTokenFromCookie(c *server.APICallContext, provider *oidc.Provider, confi
 
 // DeleteTokenCookie by setting the cookie maxAge to -1
 func DeleteTokenCookie(c *server.APICallContext) {
-	c.SetCookie(cookieTokenName, "", -1, "/", "", true, true)
+	cookie := &http.Cookie{
+		Name:     server.AuthTokenCookieName,
+		Value:    "",
+		MaxAge:   -1,
+		Path:     "/",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	}
+	http.SetCookie(c.Writer, cookie)
 }
 
 // WriteTokenToCookie stores the token in a cookie
@@ -67,11 +74,29 @@ func WriteTokenToCookie(c *server.APICallContext, oauth2Config *oauth2.Config, p
 	if err != nil {
 		log.WithField("Token", "WriteTokenToCookie").Error(err)
 	} else {
-		c.SetCookie(cookieTokenName, token.Token, 3600, "/", "", true, true)
+		accessCookie := &http.Cookie{
+			Name:     server.AuthTokenCookieName,
+			Value:    token.Token,
+			MaxAge:   3600,
+			Path:     "/",
+			Secure:   true,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		}
+		http.SetCookie(c.Writer, accessCookie)
 	}
 
 	if len(token.RefreshToken) > 0 {
-		c.SetCookie(refreshTokenCookieName, token.RefreshToken, int(server.AuthRefreshTokenCookieMaxAge), "/", "", true, true)
+		refreshCookie := &http.Cookie{
+			Name:     server.AuthRefreshTokenCookieName,
+			Value:    token.RefreshToken,
+			MaxAge:   int(server.AuthRefreshTokenCookieMaxAge),
+			Path:     "/",
+			Secure:   true,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		}
+		http.SetCookie(c.Writer, refreshCookie)
 	}
 
 	log.Debugf("Cookie value: %s \n", idToken)

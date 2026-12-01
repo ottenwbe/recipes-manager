@@ -77,7 +77,16 @@ func NewOAuthAuthMiddleware(provider *oidc.Provider, config *oauth2.Config, toke
 				return
 			}
 			if len(newToken.RefreshToken) > 0 {
-				c.SetCookie(refreshTokenCookieName, newToken.RefreshToken, int(AuthRefreshTokenCookieMaxAge), "/", "", true, true)
+				refreshCookie := &http.Cookie{
+					Name:     refreshTokenCookieName,
+					Value:    newToken.RefreshToken,
+					MaxAge:   int(AuthRefreshTokenCookieMaxAge),
+					Path:     "/",
+					Secure:   true,
+					HttpOnly: true,
+					SameSite: http.SameSiteLaxMode,
+				}
+				http.SetCookie(c.Writer, refreshCookie)
 			}
 			userInfo, userErr := provider.UserInfo(ctx, tokenSource)
 			if userErr != nil {
