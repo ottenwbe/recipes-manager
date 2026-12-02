@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-package server
+package auth
 
 import (
 	"context"
@@ -17,16 +17,7 @@ import (
 // authentication context is stored for downstream handlers.
 const AuthContextKey = "auth"
 
-// AuthTokenCookieName is the default cookie name that carries the bearer token
-const AuthTokenCookieName = "token"
-
-// AuthRefreshTokenCookieName is the default cookie name that carries the refresh token
-const AuthRefreshTokenCookieName = "refreshToken"
-
-// AuthRefreshTokenCookieMaxAge is the maximum age (in seconds) of the refresh token cookie
-const AuthRefreshTokenCookieMaxAge = 30 * 24 * 60 * 60 // 30 days
-
-// NewOAuthAuthMiddleware creates a gin authentication middleware based on an
+// NewOAuthMiddleware creates a gin authentication middleware based on an
 // OpenID Connect provider. The middleware is generic and can be used for any
 // OAuth 2.0 / OpenID Connect protected endpoint (e.g., Keycloak or other identity providers).
 //
@@ -40,7 +31,12 @@ const AuthRefreshTokenCookieMaxAge = 30 * 24 * 60 * 60 // 30 days
 // onAuthenticated is called after successful verification. It receives the
 // verified claims and may reject the request (by returning an error), in which
 // case the middleware responds with 401 Unauthorized.
-func NewOAuthAuthMiddleware(provider *oidc.Provider, config *oauth2.Config, tokenCookieName string, refreshTokenCookieName string, exemptPathPrefixes []string, onAuthenticated func(c *gin.Context, claims map[string]interface{}) error) gin.HandlerFunc {
+func NewOAuthMiddleware(
+	provider *oidc.Provider,
+	config *oauth2.Config,
+	exemptPathPrefixes []string,
+	onAuthenticated func(c *gin.Context, claims map[string]interface{}) error,
+) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		requestPath := c.Request.URL.Path
 		for _, prefix := range exemptPathPrefixes {
@@ -52,10 +48,10 @@ func NewOAuthAuthMiddleware(provider *oidc.Provider, config *oauth2.Config, toke
 
 		token := extractBearerToken(c)
 		if len(token) == 0 {
-			token = getCookie(c, tokenCookieName)
+			token = getCookie(c, AuthTokenCookieName)
 		}
 		if len(token) == 0 {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, H{"error": "missing token"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing token"})
 			return
 		}
 
@@ -65,20 +61,20 @@ func NewOAuthAuthMiddleware(provider *oidc.Provider, config *oauth2.Config, toke
 		verifier := provider.Verifier(&oidc.Config{ClientID: config.ClientID})
 		idToken, err := verifier.Verify(ctx, token)
 		if err != nil {
-			refreshToken := getCookie(c, refreshTokenCookieName)
+			refreshToken := getCookie(c, AuthRefreshTokenCookieName)
 			if len(refreshToken) == 0 {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, H{"error": "unauthorized"})
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 				return
 			}
 			tokenSource := config.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken})
 			newToken, refreshErr := tokenSource.Token()
 			if refreshErr != nil {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, H{"error": "unauthorized"})
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 				return
 			}
 			if len(newToken.RefreshToken) > 0 {
 				refreshCookie := &http.Cookie{
-					Name:     refreshTokenCookieName,
+					Name:     AuthRefreshTokenCookieName,
 					Value:    newToken.RefreshToken,
 					MaxAge:   int(AuthRefreshTokenCookieMaxAge),
 					Path:     "/",
@@ -90,16 +86,16 @@ func NewOAuthAuthMiddleware(provider *oidc.Provider, config *oauth2.Config, toke
 			}
 			userInfo, userErr := provider.UserInfo(ctx, tokenSource)
 			if userErr != nil {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, H{"error": "unauthorized"})
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 				return
 			}
 			claims := map[string]interface{}{}
 			if err := userInfo.Claims(&claims); err != nil {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, H{"error": "could not determine id token"})
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "could not determine id token"})
 				return
 			}
 			if err := onAuthenticated(c, claims); err != nil {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 				return
 			}
 			c.Set(AuthContextKey, claims)
@@ -109,11 +105,11 @@ func NewOAuthAuthMiddleware(provider *oidc.Provider, config *oauth2.Config, toke
 
 		claims := map[string]interface{}{}
 		if err := idToken.Claims(&claims); err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, H{"error": "could not determine id token"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "could not determine id token"})
 			return
 		}
 		if err := onAuthenticated(c, claims); err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, H{"error": err.Error()})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 			return
 		}
 		c.Set(AuthContextKey, claims)

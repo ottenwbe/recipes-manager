@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-package account
+package auth
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/ottenwbe/recipes-manager/internal/server"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
 )
@@ -33,8 +32,8 @@ type IDTokenClaim struct {
 }
 
 // GetTokenFromCookie returns the token or an error
-func GetTokenFromCookie(c *server.APICallContext, provider *oidc.Provider, config *oauth2.Config) (*Token, error) {
-	cookie, err := c.Cookie(server.AuthTokenCookieName)
+func GetTokenFromCookie(c interface{ Cookie(string) (string, error) }, provider *oidc.Provider, config *oauth2.Config) (*Token, error) {
+	cookie, err := c.Cookie(AuthTokenCookieName)
 
 	if err != nil {
 		return nil, err
@@ -54,9 +53,9 @@ func GetTokenFromCookie(c *server.APICallContext, provider *oidc.Provider, confi
 }
 
 // DeleteTokenCookie by setting the cookie maxAge to -1
-func DeleteTokenCookie(c *server.APICallContext) {
+func DeleteTokenCookie(w http.ResponseWriter) {
 	cookie := &http.Cookie{
-		Name:     server.AuthTokenCookieName,
+		Name:     AuthTokenCookieName,
 		Value:    "",
 		MaxAge:   -1,
 		Path:     "/",
@@ -64,39 +63,39 @@ func DeleteTokenCookie(c *server.APICallContext) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	}
-	http.SetCookie(c.Writer, cookie)
+	http.SetCookie(w, cookie)
 }
 
 // WriteTokenToCookie stores the token in a cookie
-func WriteTokenToCookie(c *server.APICallContext, oauth2Config *oauth2.Config, provider *oidc.Provider, token *Token) {
-
+func WriteTokenToCookie(w http.ResponseWriter, oauth2Config *oauth2.Config, provider *oidc.Provider, token *Token) {
 	idToken, err := ValidateToken(provider, oauth2Config, token)
 	if err != nil {
 		log.WithField("Token", "WriteTokenToCookie").Error(err)
-	} else {
-		accessCookie := &http.Cookie{
-			Name:     server.AuthTokenCookieName,
-			Value:    token.Token,
-			MaxAge:   3600,
-			Path:     "/",
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-		}
-		http.SetCookie(c.Writer, accessCookie)
+		return
 	}
+
+	accessCookie := &http.Cookie{
+		Name:     AuthTokenCookieName,
+		Value:    token.Token,
+		MaxAge:   3600,
+		Path:     "/",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	}
+	http.SetCookie(w, accessCookie)
 
 	if len(token.RefreshToken) > 0 {
 		refreshCookie := &http.Cookie{
-			Name:     server.AuthRefreshTokenCookieName,
+			Name:     AuthRefreshTokenCookieName,
 			Value:    token.RefreshToken,
-			MaxAge:   int(server.AuthRefreshTokenCookieMaxAge),
+			MaxAge:   int(AuthRefreshTokenCookieMaxAge),
 			Path:     "/",
 			Secure:   true,
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
 		}
-		http.SetCookie(c.Writer, refreshCookie)
+		http.SetCookie(w, refreshCookie)
 	}
 
 	log.Debugf("Cookie value: %s \n", idToken)
@@ -112,6 +111,7 @@ func ValidateToken(provider *oidc.Provider, config *oauth2.Config, token *Token)
 	return idToken, err
 }
 
+// GetClaims extracts claims from a token
 func GetClaims(provider *oidc.Provider, config *oauth2.Config, token *Token) (*IDTokenClaim, error) {
 	idToken, err := ValidateToken(provider, config, token)
 	if err != nil {
