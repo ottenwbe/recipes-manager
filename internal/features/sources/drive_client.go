@@ -187,6 +187,16 @@ func (r *driveRecipes) ListByOwner(owner models.AccID) []*models.Recipe {
 	return owned
 }
 
+// UpdateByOwner is not supported by the drive source
+func (r *driveRecipes) UpdateByOwner(models.RecipeID, models.AccID, *models.Recipe) error {
+	return errors.New(models.NotSupportedError)
+}
+
+// RemoveByOwner is not supported by the drive source
+func (r *driveRecipes) RemoveByOwner(models.RecipeID, models.AccID) error {
+	return errors.New(models.NotSupportedError)
+}
+
 const (
 	// DriveEnabledCfg key for the configuration
 	DriveEnabledCfg = "drive.enabled"

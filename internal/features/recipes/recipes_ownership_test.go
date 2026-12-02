@@ -120,6 +120,40 @@ var _ = Describe("recipe ownership", func() {
 
 			Expect(result.Recipes).To(ConsistOf(recipeB.ID.String()))
 		})
+
+		It("UpdateByOwner rejects a different owner atomically and leaves the recipe unchanged", func() {
+			update := models.NewRecipe(recipeA.ID)
+			update.Name = "hijacked"
+			update.Owner = recipeA.Owner
+
+			err := recipeDB.UpdateByOwner(recipeA.ID, ownerB, update)
+
+			Expect(err).To(MatchError(ErrNotFoundOrNotOwned))
+			Expect(recipeDB.Get(recipeA.ID).Name).To(Equal("ownership-db-a"))
+		})
+
+		It("UpdateByOwner updates the recipe for the owner", func() {
+			update := models.NewRecipe(recipeA.ID)
+			update.Name = "renamed-by-owner"
+			update.Owner = ownerA
+
+			Expect(recipeDB.UpdateByOwner(recipeA.ID, ownerA, update)).To(Succeed())
+			Expect(recipeDB.Get(recipeA.ID).Name).To(Equal("renamed-by-owner"))
+		})
+
+		It("RemoveByOwner rejects a different owner atomically and keeps the recipe", func() {
+			err := recipeDB.RemoveByOwner(recipeA.ID, ownerB)
+
+			Expect(err).To(MatchError(ErrNotFoundOrNotOwned))
+			Expect(recipeDB.Get(recipeA.ID).ID).ToNot(Equal(models.InvalidRecipeID()))
+		})
+
+		It("RemoveByOwner deletes the recipe for the owner", func() {
+			Expect(recipeDB.RemoveByOwner(recipeB.ID, ownerB)).To(Succeed())
+			Expect(recipeDB.Get(recipeB.ID).ID).To(Equal(models.InvalidRecipeID()))
+			// cleanup for AfterEach is a no-op now for recipeB
+			recipeB.ID = models.NewRecipeID()
+		})
 	})
 
 	Context("api", func() {

@@ -5,9 +5,16 @@
 package recipes
 
 import (
+	"errors"
+
 	"github.com/ottenwbe/recipes-manager/internal/db"
 	"github.com/ottenwbe/recipes-manager/models"
 )
+
+// ErrNotFoundOrNotOwned is returned by the owner-scoped mutations when no
+// recipe matches both the id and the owner, i.e., the recipe does not exist
+// or belongs to a different account.
+var ErrNotFoundOrNotOwned = errors.New("recipe not found or not owned by the account")
 
 // Recipes interface is an abstraction for the provider of a collection of recipes, i.e., a data-base or a cache
 type Recipes interface {
@@ -22,8 +29,10 @@ type Recipes interface {
 	Random() *models.Recipe
 	Insert(recipe *models.Recipe) error
 	Update(id models.RecipeID, recipe *models.Recipe) error
+	UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error
 	AddPicture(pic *models.RecipePicture) error
 	Remove(id models.RecipeID) error
+	RemoveByOwner(id models.RecipeID, owner models.AccID) error
 	RemoveByName(name string) error
 }
 

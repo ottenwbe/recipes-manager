@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -123,13 +124,18 @@ func RecipeToBsonM(searchQuery *models.RecipeSearchFilter) bson.M {
 	var queryPart = make([]bson.M, 0)
 
 	if searchQuery.Name != "" {
-		queryPart = append(queryPart, bson.M{"name": bson.M{"$regex": searchQuery.Name}})
+		// QuoteMeta: user input must never be used as a raw regex (ReDoS)
+		queryPart = append(queryPart, bson.M{"name": bson.M{"$regex": regexp.QuoteMeta(searchQuery.Name)}})
 	}
 	if searchQuery.Description != "" {
-		queryPart = append(queryPart, bson.M{"description": bson.M{"$regex": searchQuery.Description}})
+		queryPart = append(queryPart, bson.M{"description": bson.M{"$regex": regexp.QuoteMeta(searchQuery.Description)}})
 	}
 	if len(searchQuery.Ingredient) > 0 {
-		rgx := fmt.Sprintf("(%v)", strings.Join(searchQuery.Ingredient, "|"))
+		escaped := make([]string, 0, len(searchQuery.Ingredient))
+		for _, ingredient := range searchQuery.Ingredient {
+			escaped = append(escaped, regexp.QuoteMeta(ingredient))
+		}
+		rgx := fmt.Sprintf("(%v)", strings.Join(escaped, "|"))
 		queryPart = append(queryPart, bson.M{"ingredients": bson.M{"$elemMatch": bson.M{"name": bson.M{"$regex": rgx}}}})
 	}
 
@@ -334,6 +340,46 @@ func (m *MongoRecipeDB) Update(id models.RecipeID, recipe *models.Recipe) error 
 	_, err := collection.ReplaceOne(c, bson.M{"id": id}, recipe)
 	if err != nil {
 		log.WithError(err).Error("Could not update recipe")
+		return err
+	}
+
+	return nil
+}
+
+// UpdateByOwner atomically replaces a recipe only if it is owned by the given
+// account. Returns ErrNotFoundOrNotOwned if no recipe matches id AND owner,
+// so the ownership check cannot be bypassed by a race between check and update.
+func (m *MongoRecipeDB) UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
+
+	collection := m.getRecipesCollection()
+
+	c, cancel := createContext()
+	defer cancel()
+	result, err := collection.ReplaceOne(c, bson.M{"id": id, "owner": owner}, recipe)
+	if err != nil {
+		log.WithError(err).Error("Could not update recipe")
+		return err
+	}
+	if result.MatchedCount == 0 {
+		return ErrNotFoundOrNotOwned
+	}
+
+	return nil
+}
+
+// RemoveByOwner atomically deletes a recipe only if it is owned by the given
+// account. Returns ErrNotFoundOrNotOwned if no recipe matches id AND owner.
+func (m *MongoRecipeDB) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
+
+	collection := m.getRecipesCollection()
+
+	c, cancel := createContext()
+	defer cancel()
+	result := collection.FindOneAndDelete(c, bson.M{"id": id, "owner": owner})
+	if err := result.Err(); err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return ErrNotFoundOrNotOwned
+		}
 		return err
 	}
 

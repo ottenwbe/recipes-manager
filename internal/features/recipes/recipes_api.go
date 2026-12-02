@@ -299,10 +299,15 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 		return
 	}
 
-	// 4. Perform the update; the ID and the owner from the URL/existing recipe are authoritative
+	// 4. Perform the update; the ID and the owner from the URL/existing recipe are authoritative.
+	// UpdateByOwner makes the ownership check atomic with the update.
 	recipe.ID = recipeID          // Ensure the ID from the URL is used, not from the body
 	recipe.Owner = existing.Owner // The owner cannot be changed via update
-	if err := rAPI.recipes.Update(recipeID, &recipe); err != nil {
+	if err := rAPI.recipes.UpdateByOwner(recipeID, acc.ID, &recipe); err != nil {
+		if errors.Is(err, ErrNotFoundOrNotOwned) {
+			c.JSON(http.StatusForbidden, server.H{"error": "you can only edit your own recipes", "id": recipeID})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, server.H{"error": "could not update recipe"})
 	} else {
 		c.Status(http.StatusNoContent)
@@ -371,7 +376,12 @@ func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 		return
 	}
 
-	if err := rAPI.recipes.Remove(recipeID); err != nil {
+	// RemoveByOwner makes the ownership check atomic with the delete
+	if err := rAPI.recipes.RemoveByOwner(recipeID, acc.ID); err != nil {
+		if errors.Is(err, ErrNotFoundOrNotOwned) {
+			c.JSON(http.StatusForbidden, server.H{"error": "you can only delete your own recipes", "id": recipeID})
+			return
+		}
 		log.WithError(err).Error("Could not Delete models.Recipe")
 		c.JSON(http.StatusInternalServerError, server.H{"error": "could not delete recipe", "id": recipeID})
 	} else {

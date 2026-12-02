@@ -68,8 +68,7 @@ func DeleteTokenCookie(w http.ResponseWriter) {
 
 // WriteTokenToCookie stores the token in a cookie
 func WriteTokenToCookie(w http.ResponseWriter, oauth2Config *oauth2.Config, provider *oidc.Provider, token *Token) {
-	idToken, err := ValidateToken(provider, oauth2Config, token)
-	if err != nil {
+	if _, err := ValidateToken(provider, oauth2Config, token); err != nil {
 		log.WithField("Token", "WriteTokenToCookie").Error(err)
 		return
 	}
@@ -98,7 +97,8 @@ func WriteTokenToCookie(w http.ResponseWriter, oauth2Config *oauth2.Config, prov
 		http.SetCookie(w, refreshCookie)
 	}
 
-	log.Debugf("Cookie value: %s \n", idToken)
+	// Never log the token itself: it is a credential
+	log.WithField("Token", "WriteTokenToCookie").Debug("Token written to cookie")
 }
 
 // ValidateToken ensures the validity of the token
