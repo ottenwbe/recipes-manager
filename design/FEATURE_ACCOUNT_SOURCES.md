@@ -6,26 +6,26 @@ This feature introduces the ability to configure external recipe sources on a pe
 
 **Note**: While the design supports multiple source types (Google Drive, Dropbox, etc.), the initial implementation focuses solely on Google Drive to maintain scope and leverage existing code.
 
-### **📌 Implementation Approach: Extend Existing Package**
+### **📌 Implementation Approach: Extend the Existing `sources` Package**
 
-**Option 2: Extend the existing `sources` package** (as requested)
+**Decision: extend the existing `internal/features/sources` package** — do *not* create a parallel `account_sources` package. The `SourceClient` interface already declares per-account methods (`ConnectOAuthForAccount`, `ConnectedForAccount`, `RecipesForAccount`, `DisconnectAccount` in `source.go`), and `SourceDescription` already has an `AccountID` field — so the per-account support is half-built already and the new mapping model (`AccountSource`) plus its repository belong in the same package.
 
 The existing `sources` package will be extended to support both:
 1. **Global sources** - Existing behavior, shared across all users
 2. **Account-specific sources** - New behavior, each user has their own source connections
 
 **Key Changes Required:**
-1. Add `AccountID` field to source-related structures
+1. Add `AccountSource` model + repository (per-account mappings) — see §1
 2. Extend repository to filter by account
-3. Modify OAuth flows to store tokens per account-source combination
-4. Add account ownership verification
+3. Modify OAuth flows to store tokens per account-source combination (encrypted, see §5)
+4. Add account ownership verification on every account-source endpoint (account is always derived from the token, never from client input)
 5. Update API endpoints to support account context
 
 **Benefits of this approach:**
 - Single package to maintain
 - Clean migration path
 - Backward compatible with existing global sources
-- Leverages existing code (DriveClient, etc.)
+- Leverages existing code (`DriveClient`, the `...ForAccount` client methods, `auth.States`)
 
 ### 🎯 Goals
 
@@ -99,22 +99,26 @@ const (
 // AccountSource represents a user's connection to an external recipe source
 type AccountSource struct {
 	// ID is the unique identifier for this account-source mapping
-	ID models.AccID `json:"id" bson:"_id"`
-	
+	// (bson key "id" for consistency with the rest of the codebase, not "_id")
+	ID models.AccID `json:"id" bson:"id"`
+
 	// AccountID is the ID of the account that owns this source
 	AccountID models.AccID `json:"accountId" bson:"accountId"`
-	
+
 	// SourceID is the ID of the source configuration
 	SourceID string `json:"sourceId" bson:"sourceId"`
-	
+
 	// Type is the type of source (e.g., "google-drive", "dropbox")
 	Type SourceType `json:"type" bson:"type"`
-	
+
 	// Name is a user-friendly name for this source connection
 	Name string `json:"name" bson:"name"`
-	
-	// Config contains source-specific configuration (e.g., OAuth tokens)
-	// This should be encrypted at rest
+
+	// Config contains source-specific secrets (OAuth access/refresh tokens).
+	// NEVER serialized to JSON (json:"-") and NEVER logged. Stored
+	// ENCRYPTED at rest (app-level AES-GCM; see Security Considerations) —
+	// do NOT follow the existing global-source pattern of a plaintext
+	// token-<id>.json file on disk.
 	Config map[string]string `json:"-" bson:"config"`
 	
 	// ConnectedAt is when the source was first connected
@@ -224,6 +228,12 @@ type Source struct {
 | POST | `/api/v1/accounts/me/sources/{sourceId}/sync` | Trigger manual sync for a source | ✅ Yes |
 | GET | `/api/v1/accounts/me/sources/{sourceId}/status` | Get sync status of a source | ✅ Yes |
 
+**Authorization rules for all of the above:**
+- The account is **always derived from the authenticated token** (`account.AccountContextKey`, set by the auth middleware) — never from a request parameter or body. Responses may *show* `accountId`, but must never *accept* it.
+- These paths are **not** in the middleware's exempt lists, so they require a valid token whenever Keycloak is enabled.
+- Caveat: when `keycloak.enabled=false` (dev mode), `currentAccount` returns the zero account, so all dev-mode users share it and cross-account isolation silently collapses — fine for local dev, never for production.
+- Every `{sourceId}` lookup must be scoped by the authenticated account (IDOR protection): `GetAccountSource(acc.ID, sourceID)`, 403 on mismatch.
+
 **Request/Response Examples:**
 
 **List Account Sources:**
@@ -319,16 +329,16 @@ POST /api/v1/accounts/me/sources/{sourceId}/recipes
 
 ### **4. Backend Service Changes**
 
-#### **Account Source Service** (`internal/features/account_sources/`)
+#### **Account Source Service** (extend `internal/features/sources/`)
 
-**New Package Structure:**
+Per the implementation approach above, there is **no new `account_sources` package** — everything lives in the existing `sources` feature package:
 ```
-internal/features/account_sources/
-├── account_source.go        # AccountSource model and service
-├── account_source_db.go     # MongoDB repository
-├── api.go                   # API handlers
-├── oauth_handler.go         # OAuth flow handlers
-└── sync_service.go          # Sync coordination
+internal/features/sources/
+├── account_source.go        # AccountSource model + repository interface
+├── account_source_db.go     # MongoDB repository (account_sources collection)
+├── source_api.go            # + account-source endpoints (see §3)
+├── oauth handlers           # + per-account OAuth callback handling
+└── sync logic               # + account-scoped sync (see §7)
 ```
 
 **AccountSourceService Interface:**
@@ -422,9 +432,15 @@ var States = NewStateRegistry()
 #### **Account-Specific OAuth Handlers**
 
 Modify the OAuth handlers to:
-1. Store the account ID in the state
+1. Store the account ID and source ID in the state
 2. Verify the authenticated account matches the OAuth state
-3. Store OAuth tokens in the account-source mapping
+3. Store OAuth tokens in the account-source mapping — **encrypted** (see Security Considerations)
+4. **Validate `ReturnURL` before redirecting**: only allow same-origin or explicitly allowlisted URLs (e.g., configured UI origin). Never redirect to a raw client-supplied URL — that is an open-redirect/phishing vector. (The Keycloak flow deliberately hardcodes its redirect for the same reason.)
+5. Register a **single fixed OAuth redirect URI** with Google; per-account flows are distinguished by the state, not by per-account redirect URIs.
+
+Notes on the existing state store (`internal/server/auth`):
+- `auth.States` entries are single-use (`FindAndDelete`) and now have a 10-minute TTL + a 10k-entry cap — per-account source states inherit this automatically. Keep secrets out of the `State` struct (it is logged as JSON on creation).
+- Request the **minimal Google scope** `drive.file` (only files created by the app), NOT the current `drive.DriveScope` (full Drive access) used by the global source.
 
 ```go
 // In internal/features/account_sources/oauth_handler.go
@@ -433,23 +449,23 @@ Modify the OAuth handlers to:
 func (a *AccountSourcesAPI) handleOAuthCallback(c *server.APICallContext) {
 	state := c.Query("state")
 	code := c.Query("code")
-	
-	// Find and delete the state
+
+	// Find and delete the state (single-use; TTL enforced by the state registry)
 	stateObj := States.FindAndDelete(state)
 	if stateObj == nil {
 		log.WithField("state", state).Error("Invalid state")
 		c.Redirect(http.StatusBadRequest, "/error?message=Invalid state")
 		return
 	}
-	
-	// Verify the authenticated account matches the OAuth state
-	acc, err := currentAccount(c)
+
+	// The account always comes from the authenticated token, never from the request
+	acc, err := currentAccount(c) // reads account.AccountContextKey
 	if err != nil {
 		log.WithError(err).Error("Authentication required")
 		c.Redirect(http.StatusUnauthorized, "/401")
 		return
 	}
-	
+
 	if acc.ID != stateObj.AccountID {
 		log.WithFields(log.Fields{
 			"expected": stateObj.AccountID,
@@ -458,22 +474,26 @@ func (a *AccountSourcesAPI) handleOAuthCallback(c *server.APICallContext) {
 		c.Redirect(http.StatusForbidden, "/403")
 		return
 	}
-	
-	// Complete the OAuth flow and store tokens
+
+	// Complete the OAuth flow and store tokens (encrypted) in the account-source mapping
 	err = accountSourcesService.CompleteOAuthFlow(acc.ID, stateObj.SourceID, code)
 	if err != nil {
 		log.WithError(err).Error("Failed to complete OAuth flow")
 		c.Redirect(http.StatusInternalServerError, "/error?message=Failed to connect source")
 		return
 	}
-	
-	// Redirect back to the return URL or to the sources page
-	if stateObj.ReturnURL != "" {
-		c.Redirect(http.StatusFound, stateObj.ReturnURL)
+
+	// Redirect only to a validated URL (same-origin / allowlist) — never raw client input
+	if returnURL := validatedReturnURL(stateObj.ReturnURL); returnURL != "" {
+		c.Redirect(http.StatusFound, returnURL)
 	} else {
 		c.Redirect(http.StatusFound, "/settings/sources")
 	}
 }
+
+// validatedReturnURL returns the URL if it is same-origin or on the configured
+// allowlist, and "" otherwise (prevents open redirects).
+func validatedReturnURL(url string) string { /* allowlist check */ return "" }
 ```
 
 ---
@@ -489,21 +509,21 @@ Add middleware to verify that a user has access to a specific source:
 func AccountSourceMiddleware(accountSourcesService AccountSourceService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sourceID := c.Param("sourceId")
-		
-		// Get the authenticated account
+
+		// The account always comes from the token (account.AccountContextKey), never the request
 		acc, err := currentAccount(c)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
 			return
 		}
-		
-		// Verify the account has access to this source
-		_, err = accountSourcesService.GetAccountSource(acc.ID, sourceID)
+
+		// Verify the account has access to this source (IDOR protection)
+		accountSource, err := accountSourcesService.GetAccountSource(acc.ID, sourceID)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusForbidden, server.H{"error": "access denied"})
 			return
 		}
-		
+
 		// Store the account source in the context
 		c.Set("accountSource", accountSource)
 		c.Next()
@@ -573,13 +593,22 @@ func (s *SyncService) SyncAccountSource(accountID models.AccID, sourceID string)
 func (s *SyncService) syncFromSource(source *sources.Source, accountSource *AccountSource) error {
 	// Use the source's existing sync logic
 	// But filter recipes by the account's ID
-	
+
 	// For imports: recipes from the source are assigned to the account
+	// (recipe.Owner = accountSource.AccountID — composes with the recipe
+	// ownership feature; imported recipes must never be world-assigned)
 	// For exports: only recipes owned by the account are exported
-	
+	// (recipes.ListByOwner(accountSource.AccountID))
+
 	return nil
 }
 ```
+
+**Sync safety rules:**
+- **Imports parse untrusted Drive files**: cap file count and file size, parse defensively, and sanitize picture/file names against path traversal before storing (see `sources/images.go`).
+- **Prevent overlapping syncs** per account-source: atomically claim the `syncing` status (e.g., `FindOneAndUpdate` with `syncStatus != "syncing"` filter) so double-triggers 409 instead of racing.
+- **Rate-limit manual sync triggers** (the global per-IP limiter applies; additionally cap syncs per account-source per hour).
+- **Export scope**: only `ListByOwner(account.ID)` — never export another account's recipes.
 
 ---
 
@@ -665,24 +694,46 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 ## **🔒 Security Considerations**
 
 ### **OAuth Token Storage**
-- OAuth tokens should be encrypted at rest
-- Use MongoDB's encrypted fields or application-level encryption
-- Consider using a dedicated secrets manager for production
+- OAuth tokens **must be encrypted at rest, app-level (AES-GCM)** with the key from an env var / secret manager — MongoDB CSFLE "encrypted fields" require Enterprise/Atlas, which the community deployment does not have.
+- **Never** store tokens in plaintext files: the existing global-source Drive client writes `token-<id>.json` to the working directory — per-account tokens must not follow that pattern.
+- `AccountSource.Config` is `json:"-"` (never serialized to API responses) and must never be logged.
+- Revoke tokens at the provider (Google revocation endpoint) on disconnect and on account deletion.
+
+### **OAuth Flow**
+- Minimal scope: request `drive.file` (files created by the app), **not** the full `drive.DriveScope` currently used by the global source.
+- Single fixed redirect URI registered with Google; per-account flows distinguished via `auth.States` (single-use, 10-min TTL, capped).
+- State is bound to the authenticated account (`acc.ID == stateObj.AccountID` check).
+- **`ReturnURL` must be validated** (same-origin / allowlist) before any redirect — open-redirect prevention.
 
 ### **Access Control**
-- Users can only access their own sources
-- API endpoints should verify account ownership
-- OAuth state should be tied to the authenticated account
+- Account is always derived from the token (`account.AccountContextKey`), never from client input; all `{sourceId}` lookups scoped by `acc.ID` (IDOR protection, 403 on mismatch).
+- New `/api/v1/accounts/**` endpoints are **not** auth-exempt.
+- Dev-mode caveat: with `keycloak.enabled=false`, all requests share the zero account and isolation collapses — acceptable locally, never in production.
 
 ### **Token Security**
-- Use short-lived tokens where possible
-- Implement token refresh logic
-- Handle token revocation
+- Short-lived access tokens + refresh tokens; store both encrypted; refresh with rotation.
+- Revoke on disconnect/account deletion.
 
-### **Data Privacy**
-- Each user's source data is isolated
-- No cross-account data leakage
-- Audit logging for source operations
+### **Input & Sync Safety**
+- Imported Drive files are untrusted: cap file count/size, defensive parsing, sanitize picture filenames against path traversal.
+- Imported recipes get `Owner = importing account` (ownership feature).
+- Exports use `ListByOwner(acc.ID)` only.
+- Prevent overlapping syncs per source (atomic `syncing` claim); rate-limit manual sync triggers.
+- Request bodies are capped globally at 1 MB (`server.MaxRequestBodyBytes`).
+
+### **Logging & Audit**
+- Never log tokens, `Config`, or emails. Audit logs for source operations use pseudonymized account UUIDs + action + timestamp, and are retained time-bounded.
+- The rate limiter stores only hashed IPs (already the case) — keep it that way.
+
+## **🧾 PII / GDPR Considerations**
+
+1. **Data minimization**: `drive.file` scope only; do not read or store Drive metadata beyond what import needs.
+2. **Public-read tension**: under the recipe-ownership feature, recipes are world-readable by default. Importing a personal Drive folder can therefore publish personal data (names, notes in recipe files) to anonymous users. **Product decision required**: either add a visibility flag and default imported recipes to private, or show an explicit warning before connect/import.
+3. **Emails are account identifiers** — stored in the accounts collection and present in token claims; never log them and never return them in API payloads (owner is exposed as UUID `AccID`, which is fine).
+4. **Right to erasure (Art. 17)**: when account deletion is implemented, cascade: delete `account_sources`, **revoke provider tokens**, and apply the recipe policy decided in the ownership design (cascade delete vs. reassign to system account).
+5. **International transfers (Art. 44+)**: Drive data is processed on Google infrastructure, possibly outside the EEA — rely on Google's SCCs and document the transfer impact assessment.
+6. **Retention**: define retention for sync metadata and audit logs; delete on account deletion.
+7. **DPA**: Google acts as processor for Drive content — covered by Google Cloud DPA; document it.
 
 ---
 
@@ -780,7 +831,9 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 ## **📚 References**
 
 - [OAuth 2.0 Specification](https://oauth.net/2/)
-- [Google Drive API](https://developers.google.com/drive/api)
-- [MongoDB Encryption](https://www.mongodb.com/docs/manual/core/security-encryption-at-rest/)
-- [Existing Sources Implementation](../internal/features/sources/)
-- [Existing Auth Implementation](../internal/features/account/)
+- [Google Drive API](https://developers.google.com/drive/api) — use the `drive.file` scope
+- [MongoDB Encryption](https://www.mongodb.com/docs/manual/core/security-encryption-at-rest/) (Enterprise/Atlas only — use app-level encryption on community edition)
+- [GDPR Art. 5 (data minimization)](https://gdpr-info.eu/art-5-gdpr/), [Art. 17 (erasure)](https://gdpr-info.eu/art-17-gdpr/), [Art. 44 (transfers)](https://gdpr-info.eu/art-44-gdpr/)
+- [Existing Sources Implementation](../internal/features/sources/) — incl. the existing `...ForAccount` methods on `SourceClient`
+- [Existing Auth Implementation](../internal/features/account/) — `account.AccountContextKey`, `auth.States` (TTL + cap)
+- [Recipe Ownership Design](./FEATURE_RECIPE_OWNERSHIP.md) — imported recipes get `Owner = account`; public-read implications
