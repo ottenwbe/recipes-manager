@@ -31,7 +31,7 @@ mkdir -p ~/.recipes-manager
 
 echo "Testing..."
 
-ginkgo -v -cover ./...
+go tool github.com/onsi/ginkgo/v2/ginkgo -v -cover ./...
 
 echo "Collecting results"
 
