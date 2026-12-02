@@ -48,12 +48,7 @@ func NewKeycloakProviderAndConfig() (*oidc.Provider, *oauth2.Config, error) {
 	keycloakAddress := config.Config.GetString(KeycloakAddressCfg)
 	keyCloakClientID := config.Config.GetString(KeyCloakClientIDCfg)
 	keyCloakClientSecret := config.Config.GetString(KeycloakClientSecretCfg)
-	keyCloakHost := config.Config.GetString(KeyCloakHostCfg)
-
-	// Ensure redirect URL has a scheme
-	if len(keyCloakHost) > 0 && keyCloakHost[0] != 'h' {
-		keyCloakHost = "http://" + keyCloakHost
-	}
+	keyCloakHost := EnsureHTTPScheme(config.Config.GetString(KeyCloakHostCfg))
 
 	provider, err := oidc.NewProvider(context.Background(), keycloakAddress)
 	if err != nil {
