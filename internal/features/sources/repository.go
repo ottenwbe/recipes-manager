@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -41,6 +42,20 @@ func (s *DefaultSources) List() (map[SourceID]*SourceDescription, error) {
 	return s.descriptionMap(), nil
 }
 
+// ListByAccount returns all sources for a specific account
+func (s *DefaultSources) ListByAccount(accountID models.AccID) (map[SourceID]*SourceDescription, error) {
+	result := map[SourceID]*SourceDescription{}
+
+	for k, v := range s.sources {
+		// Include sources with matching accountID or global sources (accountID is zero)
+		if v.accountID == accountID || (accountID == models.AccID{}) {
+			result[k] = v.sourceDescription
+		}
+	}
+
+	return result, nil
+}
+
 func (s *DefaultSources) descriptionMap() map[SourceID]*SourceDescription {
 	result := map[SourceID]*SourceDescription{}
 
@@ -51,10 +66,31 @@ func (s *DefaultSources) descriptionMap() map[SourceID]*SourceDescription {
 	return result
 }
 
-// Add a sourceClient to the default sourceClient
+// Add a sourceClient to the default sourceClient (global source)
 func (s *DefaultSources) Add(sourceMeta *SourceDescription, source SourceClient) error {
 	if source != nil {
-		s.sources[sourceMeta.ID] = &Source{sourceMeta, source}
+		s.sources[sourceMeta.ID] = &Source{
+			sourceDescription: sourceMeta,
+			concrete:          source,
+			accountID:         models.AccID{}, // Zero value = global source
+		}
+		return nil
+	}
+	return errors.New("could not add invalid sourceClient")
+}
+
+// AddForAccount adds a source for a specific account
+func (s *DefaultSources) AddForAccount(sourceMeta *SourceDescription, source SourceClient, accountID models.AccID) error {
+	if source != nil {
+		// Update the source description with account ID
+		// Create a new description with the account ID set
+		newDescription := *sourceMeta
+		newDescription.AccountID = &accountID
+		s.sources[sourceMeta.ID] = &Source{
+			sourceDescription: &newDescription,
+			concrete:          source,
+			accountID:         accountID,
+		}
 		return nil
 	}
 	return errors.New("could not add invalid sourceClient")
@@ -76,10 +112,33 @@ func (s *DefaultSources) Remove(source *SourceDescription) error {
 	return errors.New("could not delete invalid sourceClient")
 }
 
+// RemoveByAccount removes a source for a specific account
+func (s *DefaultSources) RemoveByAccount(accountID models.AccID, id SourceID) error {
+	if source, ok := s.sources[id]; ok {
+		if source.accountID == accountID {
+			delete(s.sources, id)
+			return nil
+		}
+		return errors.New("source does not belong to this account")
+	}
+	return errors.New("cannot find sourceClient")
+}
+
 // Client by id returns the corresponding sourceClient implementations
 func (s *DefaultSources) Client(id SourceID) (SourceClient, error) {
 	if val, ok := s.sources[id]; ok {
 		return val.concrete, nil
+	}
+	return nil, errors.New("cannot find sourceClient")
+}
+
+// ClientByAccount returns the source client for a specific account
+func (s *DefaultSources) ClientByAccount(accountID models.AccID, id SourceID) (SourceClient, error) {
+	if val, ok := s.sources[id]; ok {
+		if val.accountID == accountID {
+			return val.concrete, nil
+		}
+		return nil, errors.New("source does not belong to this account")
 	}
 	return nil, errors.New("cannot find sourceClient")
 }
@@ -90,4 +149,23 @@ func (s *DefaultSources) Description(id SourceID) (*SourceDescription, error) {
 		return val.sourceDescription, nil
 	}
 	return NewInvalidSourceDescription(), errors.New("cannot find sourceClient")
+}
+
+// DescriptionByAccount returns the source description for a specific account
+func (s *DefaultSources) DescriptionByAccount(accountID models.AccID, id SourceID) (*SourceDescription, error) {
+	if val, ok := s.sources[id]; ok {
+		if val.accountID == accountID {
+			return val.sourceDescription, nil
+		}
+		return nil, errors.New("source does not belong to this account")
+	}
+	return NewInvalidSourceDescription(), errors.New("cannot find sourceClient")
+}
+
+// GetAccountID returns the account ID for a given source
+func (s *DefaultSources) GetAccountID(id SourceID) (models.AccID, error) {
+	if val, ok := s.sources[id]; ok {
+		return val.accountID, nil
+	}
+	return models.AccID{}, errors.New("cannot find sourceClient")
 }

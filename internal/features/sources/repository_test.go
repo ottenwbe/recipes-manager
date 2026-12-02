@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
+	"github.com/ottenwbe/recipes-manager/models"
 )
 
 var _ = Describe("sourceClient repository", func() {
@@ -98,5 +99,21 @@ func (testSource) ConnectOAuth(code string) error {
 }
 
 func (testSource) Connected() bool {
+	panic("implement me")
+}
+
+func (testSource) ConnectOAuthForAccount(accountID models.AccID, code string) error {
+	panic("implement me")
+}
+
+func (testSource) ConnectedForAccount(accountID models.AccID) bool {
+	panic("implement me")
+}
+
+func (testSource) RecipesForAccount(accountID models.AccID) recipes.Recipes {
+	panic("implement me")
+}
+
+func (testSource) DisconnectAccount(accountID models.AccID) error {
 	panic("implement me")
 }

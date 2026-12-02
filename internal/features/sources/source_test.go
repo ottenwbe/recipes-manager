@@ -35,11 +35,13 @@ var _ = Describe("SourceClient", func() {
 			id := uuid.New()
 			meta := NewSourceDescription(SourceID(id), "name", "test", nil)
 			bs, _ := id.MarshalBinary()
+			// Note: AccountID field is now included in SourceDescription, omitempty means it won't appear if zero
 			expected := fmt.Sprintf("{\"id\":%v,\"name\":\"name\",\"connected\":true,\"version\":\"test\"}", CBytes(bs))
 
 			b, err := json.Marshal(meta)
 
 			Expect(err).To(BeNil())
+			// The AccountID field will be omitted if it's zero value (empty string for uuid.UUID)
 			Expect(string(b)).To(Equal(expected))
 		})
 	})
