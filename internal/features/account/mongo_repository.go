@@ -15,8 +15,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// MongoAccountService stores and manipulates stored accounts in a DB
-type MongoAccountService struct {
+// MongoAccountRepository stores and manipulates stored accounts in a DB.
+// It implements the AccountRepository interface.
+type MongoAccountRepository struct {
 	DbClient *db.MongoClient
 }
 
@@ -31,30 +32,33 @@ const (
 	AccountDBCollectionCfg = "accountDB.collection"
 )
 
+// Ensure MongoAccountRepository implements AccountRepository
+var _ AccountRepository = (*MongoAccountRepository)(nil)
+
 func init() {
 	config.Config.SetDefault(AccountDBNameCfg, "accounts")
 	config.Config.SetDefault(AccountDBCollectionCfg, "accounts")
 }
 
-// NewMongoAccountService is created and configured
-func NewMongoAccountService(database db.DB) *MongoAccountService {
+// NewMongoAccountRepository is created and configured
+func NewMongoAccountRepository(database db.DB) AccountRepository {
 
-	accountDB := &MongoAccountService{
+	repo := &MongoAccountRepository{
 		DbClient: database.(*db.MongoClient),
 	}
 
-	err := accountDB.createTextIndex()
+	err := repo.createTextIndex()
 	if err != nil {
 		logrus.Error("Error creating Index", err)
 	}
 
-	return accountDB
+	return repo
 }
 
 // DeleteAccountByID deletes an account indefinitely
-func (db *MongoAccountService) DeleteAccountByID(id models.AccID) error {
-	collection := db.getAccountsCollection()
-	ctx, cancel := db.ctx()
+func (r *MongoAccountRepository) DeleteAccountByID(id models.AccID) error {
+	collection := r.getAccountsCollection()
+	ctx, cancel := r.ctx()
 	defer cancel()
 	_, err := collection.DeleteOne(ctx, bson.M{ID: id})
 	if err != nil {
@@ -64,9 +68,9 @@ func (db *MongoAccountService) DeleteAccountByID(id models.AccID) error {
 }
 
 // DeleteAccountByName deletes an account indefinitely
-func (db *MongoAccountService) DeleteAccountByName(name string) error {
-	collection := db.getAccountsCollection()
-	ctx, cancel := db.ctx()
+func (r *MongoAccountRepository) DeleteAccountByName(name string) error {
+	collection := r.getAccountsCollection()
+	ctx, cancel := r.ctx()
 	defer cancel()
 	_, err := collection.DeleteOne(ctx, bson.M{EMAIL: name})
 	if err != nil {
@@ -76,12 +80,12 @@ func (db *MongoAccountService) DeleteAccountByName(name string) error {
 }
 
 // NewAccount stores the account information in a db
-func (db *MongoAccountService) NewAccount(name string, t models.Type) (*models.Account, error) {
-	collection := db.getAccountsCollection()
+func (r *MongoAccountRepository) NewAccount(name string, t models.Type) (*models.Account, error) {
+	collection := r.getAccountsCollection()
 
 	acc := models.NewAccount(name, t)
 
-	ctx, cancel := db.ctx()
+	ctx, cancel := r.ctx()
 	defer cancel()
 	_, err := collection.InsertOne(ctx, acc)
 	if err != nil {
@@ -91,11 +95,11 @@ func (db *MongoAccountService) NewAccount(name string, t models.Type) (*models.A
 }
 
 // FindAccount by Name
-func (db *MongoAccountService) FindAccount(name string) (*models.Account, error) {
-	collection := db.getAccountsCollection()
+func (r *MongoAccountRepository) FindAccount(name string) (*models.Account, error) {
+	collection := r.getAccountsCollection()
 	var result models.Account
 
-	ctx, cancel := db.ctx()
+	ctx, cancel := r.ctx()
 	defer cancel()
 	err := collection.FindOne(ctx, bson.M{EMAIL: name}).Decode(&result)
 	if err != nil {
@@ -105,26 +109,26 @@ func (db *MongoAccountService) FindAccount(name string) (*models.Account, error)
 	return &result, nil
 }
 
-func (db *MongoAccountService) getAccountsCollection() *mongo.Collection {
+func (r *MongoAccountRepository) getAccountsCollection() *mongo.Collection {
 	dbName := config.Config.GetString(AccountDBNameCfg)
 	collName := config.Config.GetString(AccountDBCollectionCfg)
-	return db.DbClient.Client.Database(dbName).Collection(collName)
+	return r.DbClient.Client.Database(dbName).Collection(collName)
 }
 
-func (*MongoAccountService) ctx() (context.Context, context.CancelFunc) {
+func (*MongoAccountRepository) ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 10*time.Second)
 }
 
-func (db *MongoAccountService) createTextIndex() error {
+func (r *MongoAccountRepository) createTextIndex() error {
 
-	c := db.getAccountsCollection()
+	c := r.getAccountsCollection()
 
 	textIndex := mongo.IndexModel{
 		Keys:    bson.D{{Key: EMAIL, Value: 1}},
 		Options: options.Index().SetUnique(true),
 	}
 
-	ctx, cancel := db.ctx()
+	ctx, cancel := r.ctx()
 	defer cancel()
 	_, err := c.Indexes().CreateOne(ctx, textIndex)
 

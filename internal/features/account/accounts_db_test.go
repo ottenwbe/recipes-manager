@@ -18,14 +18,14 @@ var _ = Describe("Account DB", func() {
 
 	var (
 		database      db.DB
-		mongoDatabase *account.MongoAccountService
+		mongoDatabase account.AccountRepository
 		err           error
 	)
 
 	BeforeEach(func() {
 		addr := config.Config.GetString(db.RecipeDBHostCfg)
 		database, err = db.NewDatabaseClient(addr)
-		mongoDatabase = account.NewMongoAccountService(database)
+		mongoDatabase = account.NewMongoAccountRepository(database)
 	})
 
 	AfterEach(func() {

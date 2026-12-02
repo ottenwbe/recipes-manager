@@ -92,7 +92,8 @@ info:
 paths:
   /auth/keycloak/login:
     get:
-      description: Login by creating a token
+      description: Redirects to the Keycloak authorization code flow; set signup=true
+        to register a new account
       produces:
       - application/json
       responses:
@@ -100,7 +101,7 @@ paths:
           description: OK
           schema:
             type: integer
-      summary: Login by creating a token
+      summary: Login via Keycloak
       tags:
       - Auth
   /auth/keycloak/logout:

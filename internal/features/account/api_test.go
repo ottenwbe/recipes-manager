@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-package account
+package account_test
 
 import (
 	. "github.com/onsi/ginkgo/v2"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/db"
+	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/server"
 )
 
@@ -48,12 +49,15 @@ var _ = Describe("Keycloak API", func() {
 	})
 
 	AfterEach(func() {
-		err := appServer.Close()
-		if err != nil {
-			Fail(err.Error())
+		if appServer != nil {
+			err := appServer.Close()
+			if err != nil {
+				Fail(err.Error())
+			}
+			appServer = nil
 		}
 		if database != nil {
-			err = database.Close()
+			err := database.Close()
 			if err != nil {
 				Fail(err.Error())
 			}
@@ -62,9 +66,9 @@ var _ = Describe("Keycloak API", func() {
 	})
 
 	Context("Keycloak Disabled", func() {
-		It("disables keycloak endpoints endpoints (by default)", func() {
+		It("disables keycloak endpoints (by default)", func() {
 
-			AddAuthAPIsToHandler(handler, database)
+			account.AddAuthAPIsToHandler(handler, account.NewMongoAccountRepository(database))
 			appServer = server.NewServerWithAddress(handler)
 			appServer.Run()
 			waitForServer()
@@ -73,12 +77,13 @@ var _ = Describe("Keycloak API", func() {
 
 			Expect(err).To(BeNil())
 			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+			resp.Body.Close()
 		})
 	})
 
 	Context("Auth Status", func() {
 		It("returns disabled status when keycloak is disabled", func() {
-			AddAuthAPIsToHandler(handler, database)
+			account.AddAuthAPIsToHandler(handler, account.NewMongoAccountRepository(database))
 			appServer = server.NewServerWithAddress(handler)
 			appServer.Run()
 			waitForServer()
@@ -88,7 +93,7 @@ var _ = Describe("Keycloak API", func() {
 			Expect(err).To(BeNil())
 			Expect(resp.StatusCode).To(Equal(http.StatusOK))
 
-			var status AuthStatusResponse
+			var status account.AuthStatusResponse
 			err = json.NewDecoder(resp.Body).Decode(&status)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(status.KeycloakEnabled).To(BeFalse())

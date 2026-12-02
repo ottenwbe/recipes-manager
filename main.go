@@ -97,15 +97,18 @@ func closeServer(server *server.Server) {
 // newHandler composes the API handler, including the authentication and all
 // the feature api registrations, from the configured dependencies
 func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository sources.Sources) (server.Handler, error) {
+	// Create account repository
+	accountRepo := account.NewMongoAccountRepository(database)
+
 	corsOrigin := config.Config.GetString(server.CorsOriginCfg)
-	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(database))
+	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(accountRepo))
 
 	if err := recipes.AddRecipesAPIToHandler(handler, recipesDB); err != nil {
 		return nil, err
 	}
 	sources.AddSourcesAPIToHandler(handler, srcRepository, recipesDB)
 	server.AddServerAPIToHandler(handler, func() error { return recipesDB.Ping() })
-	account.AddAuthAPIsToHandler(handler, database)
+	account.AddAuthAPIsToHandler(handler, accountRepo)
 
 	return handler, nil
 }

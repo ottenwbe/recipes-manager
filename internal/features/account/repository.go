@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT
+
+package account
+
+import (
+	"github.com/ottenwbe/recipes-manager/models"
+)
+
+// AccountRepository defines the interface for account persistence operations.
+// This allows for dependency injection and easier testing.
+type AccountRepository interface {
+	// FindAccount finds an account by email address
+	FindAccount(email string) (*models.Account, error)
+	// NewAccount creates a new account with the given email and type
+	NewAccount(email string, accountType models.Type) (*models.Account, error)
+	// DeleteAccountByID deletes an account by its ID
+	DeleteAccountByID(id models.AccID) error
+	// DeleteAccountByName deletes an account by email address
+	DeleteAccountByName(email string) error
+}

@@ -21,14 +21,14 @@ const docTemplate = `{
     "paths": {
         "/auth/keycloak/login": {
             "get": {
-                "description": "Login by creating a token",
+                "description": "Redirects to the Keycloak authorization code flow; set signup=true to register a new account",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "Auth"
                 ],
-                "summary": "Login by creating a token",
+                "summary": "Login via Keycloak",
                 "responses": {
                     "200": {
                         "description": "OK",
