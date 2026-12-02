@@ -21,14 +21,14 @@ const docTemplate = `{
     "paths": {
         "/auth/keycloak/login": {
             "get": {
-                "description": "Login by creating a token",
+                "description": "Redirects to the Keycloak authorization code flow; set signup=true to register a new account",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "Auth"
                 ],
-                "summary": "Login by creating a token",
+                "summary": "Login via Keycloak",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -74,6 +74,26 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "type": "integer"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/status": {
+            "get": {
+                "description": "Returns the authentication status, i.e. whether the Keycloak authentication is enabled and whether the current request is authenticated",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Get the authentication status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/account.AuthStatusResponse"
                         }
                     }
                 }
@@ -543,6 +563,17 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "account.AuthStatusResponse": {
+            "type": "object",
+            "properties": {
+                "authenticated": {
+                    "type": "boolean"
+                },
+                "keycloakEnabled": {
+                    "type": "boolean"
+                }
+            }
+        },
         "models.Ingredients": {
             "type": "object",
             "properties": {

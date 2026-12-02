@@ -23,38 +23,61 @@ import (
 
 // @BasePath /api/v1
 func main() {
-
 	log.Infof("Initializing cooking application version=%v API=%v", version.AppVersion().App, version.AppVersion().API)
 
+	if err := run(); err != nil {
+		log.WithError(err).Fatal("Recipes Manager backend application could not be started")
+	}
+}
+
+func run() error {
+
 	// configure the cooking app
-	database := newDatabase()
+	database, err := newDatabase()
+	if err != nil {
+		return err
+	}
 	defer closeDatabase(database)
 
-	recipesDB := newRecipeDatabase(database)
+	recipesDB, err := newRecipeDatabase(database)
+	if err != nil {
+		return err
+	}
 
 	srcRepository := newSources()
 
-	server := newServer(recipesDB, srcRepository)
-	defer closeServer(server)
+	handler, err := newHandler(database, recipesDB, srcRepository)
+	if err != nil {
+		return err
+	}
+
+	srv := newServer(handler)
+	defer closeServer(srv)
 
 	// start the application
-	waitForStop := server.Run()
+	waitForStop := srv.Run()
 
 	waitForStop.Wait()
 	log.Info("Stopping cooking application")
+
+	return nil
 }
 
-func newDatabase() db.DB {
+func newDatabase() (db.DB, error) {
 	addr := config.Config.GetString(db.RecipeDBHostCfg)
 	database, err := db.NewDatabaseClient(addr)
-	failOnError(err)
-	return database
+	if err != nil {
+		return nil, err
+	}
+	return database, nil
 }
 
-func newRecipeDatabase(database db.DB) recipes.RecipeDB {
+func newRecipeDatabase(database db.DB) (recipes.RecipeDB, error) {
 	recipesDB, err := recipes.NewRecipeDB(database)
-	failOnError(err)
-	return recipesDB
+	if err != nil {
+		return nil, err
+	}
+	return recipesDB, nil
 }
 
 func closeDatabase(database db.DB) {
@@ -71,24 +94,27 @@ func closeServer(server *server.Server) {
 	}
 }
 
-func newServer(recipesDB recipes.RecipeDB, srcRepository sources.Sources) *server.Server {
+// newHandler composes the API handler, including the authentication and all
+// the feature api registrations, from the configured dependencies
+func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository sources.Sources) (server.Handler, error) {
+	// Create account repository
+	accountRepo := account.NewMongoAccountRepository(database)
+
 	corsOrigin := config.Config.GetString(server.CorsOriginCfg)
-	handler := server.NewHandler(corsOrigin)
+	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(accountRepo))
 
-	address := config.Config.GetString(server.AddressCfg)
-	server := server.NewServerWithAddress(address, handler)
-
-	addAPIsToServer(handler, recipesDB, srcRepository)
-
-	return server
-}
-
-func addAPIsToServer(handler server.Handler, recipesDB recipes.RecipeDB, srcRepository sources.Sources) {
-	err := recipes.AddRecipesAPIToHandler(handler, recipesDB)
-	failOnError(err)
+	if err := recipes.AddRecipesAPIToHandler(handler, recipesDB); err != nil {
+		return nil, err
+	}
 	sources.AddSourcesAPIToHandler(handler, srcRepository, recipesDB)
 	server.AddServerAPIToHandler(handler, func() error { return recipesDB.Ping() })
-	account.AddAuthAPIsToHandler(handler, recipesDB)
+	account.AddAuthAPIsToHandler(handler, accountRepo)
+
+	return handler, nil
+}
+
+func newServer(handler server.Handler) *server.Server {
+	return server.NewServerWithAddress(handler)
 }
 
 func newSources() sources.Sources {
@@ -120,11 +146,5 @@ func logOnError(err error, message string) {
 func warnOnError(err error, message string) {
 	if err != nil {
 		log.WithError(err).Warn(message)
-	}
-}
-
-func failOnError(err error) {
-	if err != nil {
-		log.WithError(err).Fatal("Fatal Error")
 	}
 }

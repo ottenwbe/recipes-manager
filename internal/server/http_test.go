@@ -20,7 +20,7 @@ var _ = Describe("http", func() {
 
 	Context("creation of the server", func() {
 		It("should set the configured ADDRESS", func() {
-			s := NewServerWithAddress(":8080", NewHandler("*"))
+			s := NewServerWithAddress(NewHandler("*"))
 			Expect(s.Address).To(Equal(":8080"))
 		})
 	})

@@ -1,5 +1,12 @@
 basePath: /api/v1
 definitions:
+  account.AuthStatusResponse:
+    properties:
+      authenticated:
+        type: boolean
+      keycloakEnabled:
+        type: boolean
+    type: object
   models.Ingredients:
     properties:
       amount:
@@ -85,7 +92,8 @@ info:
 paths:
   /auth/keycloak/login:
     get:
-      description: Login by creating a token
+      description: Redirects to the Keycloak authorization code flow; set signup=true
+        to register a new account
       produces:
       - application/json
       responses:
@@ -93,7 +101,7 @@ paths:
           description: OK
           schema:
             type: integer
-      summary: Login by creating a token
+      summary: Login via Keycloak
       tags:
       - Auth
   /auth/keycloak/logout:
@@ -120,6 +128,20 @@ paths:
           schema:
             type: integer
       summary: Get the token
+      tags:
+      - Auth
+  /auth/status:
+    get:
+      description: Returns the authentication status, i.e. whether the Keycloak authentication
+        is enabled and whether the current request is authenticated
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/account.AuthStatusResponse'
+      summary: Get the authentication status
       tags:
       - Auth
   /health:

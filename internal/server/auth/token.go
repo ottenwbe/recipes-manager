@@ -1,44 +1,22 @@
-/*
- * MIT License
- *
- * Copyright (c) 2023 Beate Ottenwälder
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
+// SPDX-License-Identifier: MIT
 
-package account
+package auth
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/ottenwbe/recipes-manager/internal/server"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
 )
 
-const cookieTokenName = "token"
-
 // Token document
 type Token struct {
 	Token string `json:"token"`
+	// RefreshToken is the token that is used to refresh the access token
+	RefreshToken string `json:"refresh_token,omitempty"`
 }
 
 // NewToken document is created
@@ -54,8 +32,8 @@ type IDTokenClaim struct {
 }
 
 // GetTokenFromCookie returns the token or an error
-func GetTokenFromCookie(c *server.APICallContext, provider *oidc.Provider, config *oauth2.Config) (*Token, error) {
-	cookie, err := c.Cookie(cookieTokenName)
+func GetTokenFromCookie(c interface{ Cookie(string) (string, error) }, provider *oidc.Provider, config *oauth2.Config) (*Token, error) {
+	cookie, err := c.Cookie(AuthTokenCookieName)
 
 	if err != nil {
 		return nil, err
@@ -75,18 +53,49 @@ func GetTokenFromCookie(c *server.APICallContext, provider *oidc.Provider, confi
 }
 
 // DeleteTokenCookie by setting the cookie maxAge to -1
-func DeleteTokenCookie(c *server.APICallContext) {
-	c.SetCookie(cookieTokenName, "", -1, "/", "", true, true)
+func DeleteTokenCookie(w http.ResponseWriter) {
+	cookie := &http.Cookie{
+		Name:     AuthTokenCookieName,
+		Value:    "",
+		MaxAge:   -1,
+		Path:     "/",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	}
+	http.SetCookie(w, cookie)
 }
 
 // WriteTokenToCookie stores the token in a cookie
-func WriteTokenToCookie(c *server.APICallContext, oauth2Config *oauth2.Config, provider *oidc.Provider, token *Token) {
-
+func WriteTokenToCookie(w http.ResponseWriter, oauth2Config *oauth2.Config, provider *oidc.Provider, token *Token) {
 	idToken, err := ValidateToken(provider, oauth2Config, token)
 	if err != nil {
 		log.WithField("Token", "WriteTokenToCookie").Error(err)
-	} else {
-		c.SetCookie(cookieTokenName, token.Token, 3600, "/", "", true, true)
+		return
+	}
+
+	accessCookie := &http.Cookie{
+		Name:     AuthTokenCookieName,
+		Value:    token.Token,
+		MaxAge:   3600,
+		Path:     "/",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	}
+	http.SetCookie(w, accessCookie)
+
+	if len(token.RefreshToken) > 0 {
+		refreshCookie := &http.Cookie{
+			Name:     AuthRefreshTokenCookieName,
+			Value:    token.RefreshToken,
+			MaxAge:   int(AuthRefreshTokenCookieMaxAge),
+			Path:     "/",
+			Secure:   true,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		}
+		http.SetCookie(w, refreshCookie)
 	}
 
 	log.Debugf("Cookie value: %s \n", idToken)
@@ -102,6 +111,7 @@ func ValidateToken(provider *oidc.Provider, config *oauth2.Config, token *Token)
 	return idToken, err
 }
 
+// GetClaims extracts claims from a token
 func GetClaims(provider *oidc.Provider, config *oauth2.Config, token *Token) (*IDTokenClaim, error) {
 	idToken, err := ValidateToken(provider, config, token)
 	if err != nil {

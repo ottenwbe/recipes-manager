@@ -1,4 +1,6 @@
-package account
+// SPDX-License-Identifier: MIT
+
+package auth
 
 import (
 	"crypto/rand"

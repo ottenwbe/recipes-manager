@@ -70,11 +70,16 @@ type APICallContext = gin.Context
 type H = gin.H
 
 // NewHandler creates a handler for API calls with a pre-configured ADDRESS
-func NewHandler(corsOrigin string) Handler {
+// An optional authentication middleware can be registered to protect the API
+// endpoints (e.g., the Keycloak authentication middleware of the account feature).
+func NewHandler(corsOrigin string, authMiddleware ...gin.HandlerFunc) Handler {
 	handler := &ginHandler{
 		handler:      gin.New(),
 		routerGroups: make(map[string]Routes),
 		corsOrigin:   corsOrigin,
+	}
+	if len(authMiddleware) > 0 {
+		handler.handler.Use(authMiddleware[0])
 	}
 	handler.configure()
 	return handler
@@ -170,47 +175,6 @@ func (g *ginRoutes) Path() string {
 	return g.rg.BasePath()
 }
 
-func (g *ginHandler) corsMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
-		allowOrigin := g.corsOrigin
-
-		// The CORS specification does not allow combining a wildcard origin with
-		// credentials. If a wildcard is configured, echo back the request origin
-		// instead so that credentialed cross-origin requests remain valid.
-		if allowOrigin == "*" {
-			allowOrigin = origin
-			if allowOrigin == "" {
-				allowOrigin = "*"
-			}
-		}
-
-		allowed := true
-		if allowOrigin != "*" && origin != "" && origin != allowOrigin {
-			allowed = false
-		}
-
-		if !allowed {
-			c.AbortWithStatus(http.StatusForbidden)
-			return
-		}
-
-		c.Writer.Header().Set("Access-Control-Allow-Origin", allowOrigin)
-		if allowOrigin != "*" {
-			c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		}
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, PATCH, POST, PUT, DELETE")
-
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(http.StatusNoContent)
-			return
-		}
-
-		c.Next()
-	}
-}
-
 // securityHeadersMiddleware adds security-related HTTP headers
 func (g *ginHandler) securityHeadersMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -245,12 +209,13 @@ type Server struct {
 	closeOnce     sync.Once
 }
 
-// NewServerWithAddress creates a new server using a given address to listen to
-func NewServerWithAddress(addr string, handler http.Handler) *Server {
+// NewServerWithAddress creates a new server that listens on the configured
+// ADDRESS (html.address) and serves the given handler
+func NewServerWithAddress(handler http.Handler) *Server {
 	return &Server{
-		Address: addr,
+		Address: config.Config.GetString(AddressCfg),
 		server: &http.Server{
-			Addr:           addr,
+			Addr:           config.Config.GetString(AddressCfg),
 			Handler:        handler,
 			ReadTimeout:    5 * time.Second,
 			WriteTimeout:   10 * time.Second,

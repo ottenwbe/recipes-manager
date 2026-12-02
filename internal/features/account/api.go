@@ -10,99 +10,101 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/ottenwbe/recipes-manager/internal/config"
-	"github.com/ottenwbe/recipes-manager/internal/db"
 	"github.com/ottenwbe/recipes-manager/internal/server"
+	"github.com/ottenwbe/recipes-manager/internal/server/auth"
+	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
 )
 
-const (
-	// KeycloakAddressCfg key for configuration
-	KeycloakAddressCfg = "keycloak.address"
-	// KeycloakClientSecretCfg key for configuration
-	KeycloakClientSecretCfg = "keycloak.clientSecret"
-	// KeyCloakClientIDCfg key for configuration
-	KeyCloakClientIDCfg = "keycloak.clientID"
-	// KeyCloakHostCfg key for configuration
-	KeyCloakHostCfg = "keycloak.host"
-	// KeycloakEnabledCfg key for configuration
-	KeycloakEnabledCfg = "keycloak.enabled"
-)
-
-func init() {
-	config.Config.SetDefault(KeycloakEnabledCfg, false)
-	config.Config.SetDefault(KeycloakAddressCfg, "http://localhost:8081/auth/realms/recipes")
-	config.Config.SetDefault(KeyCloakHostCfg, "localhost")
+// AuthStatusResponse is the response of the authentication status endpoint
+type AuthStatusResponse struct {
+	KeycloakEnabled bool `json:"keycloakEnabled"`
+	Authenticated   bool `json:"authenticated"`
 }
 
 // AuthKeyCloakAPI for authorization
 type AuthKeyCloakAPI struct {
-	handler server.Handler
-	db      *MongoAccountService
+	handler        server.Handler
+	repo           AccountRepository
+	provider       *oidc.Provider
+	keyCloakConfig *oauth2.Config
 }
 
 // AddAuthAPIsToHandler constructs an API for recipes
-func AddAuthAPIsToHandler(handler server.Handler, database db.DB) {
+func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository) {
 
-	keycloakEnabled := config.Config.GetBool(KeycloakEnabledCfg)
+	keycloakEnabled := config.Config.GetBool(auth.KeycloakEnabledCfg)
+
+	authKeyCloakApi := &AuthKeyCloakAPI{
+		handler: handler,
+		repo:    repo,
+	}
+
 	if keycloakEnabled {
-
 		if handler == nil {
 			log.WithField("Component", "Auth Keycloak API").Fatal("No handler defined")
 			return
 		}
 
-		authKeyCloakApi := &AuthKeyCloakAPI{
-			handler: handler,
-			db:      NewMongoAccountService(database),
-		}
-		if err := authKeyCloakApi.prepareAPI(); err != nil {
+		provider, keyCloakConfig, err := auth.NewKeycloakProviderAndConfig()
+		if err != nil {
 			log.WithField("Component", "Auth Keycloak API").Fatalf("Failed to prepare API: %v", err)
 		}
-	} else {
+		authKeyCloakApi.provider = provider
+		authKeyCloakApi.keyCloakConfig = keyCloakConfig
+	}
+
+	if err := authKeyCloakApi.prepareAPI(); err != nil {
+		log.WithField("Component", "Auth Keycloak API").Fatalf("Failed to prepare API: %v", err)
+	}
+
+	if !keycloakEnabled {
 		log.WithField("Component", "Auth Keycloak API").Info("Keycloak API disabled")
 	}
 }
 
 func (a *AuthKeyCloakAPI) prepareAPI() error {
-	keycloakAddress := config.Config.GetString(KeycloakAddressCfg)
-	log.WithField("addr", keycloakAddress).Info("Prepare Keycloak API")
-
-	provider, keyCloakConfig, err := a.prepareConfig()
-	if err != nil {
-		return err
-	}
-
 	v1 := a.handler.API(1)
 
-	v1.GET("/auth/keycloak/token", a.getKeyCloakToken(keyCloakConfig, provider))
-	v1.GET("/auth/keycloak/login", a.getKeyCloakLogin(keyCloakConfig))
-	v1.GET("/auth/keycloak/logout", a.handleLogout())
-	v1.GET("/oauth", a.handleOAUTHResponse(keyCloakConfig, provider))
+	v1.GET("/auth/status", a.getAuthStatus())
+	if a.provider != nil {
+		v1.GET("/auth/keycloak/token", a.getKeyCloakToken(a.keyCloakConfig, a.provider))
+		v1.GET("/auth/keycloak/login", a.getKeyCloakLogin(a.keyCloakConfig))
+		v1.GET("/auth/keycloak/logout", a.handleLogout())
+		v1.GET("/oauth", a.handleOAUTHResponse(a.keyCloakConfig, a.provider))
+	}
 	return nil
 }
 
-func (*AuthKeyCloakAPI) prepareConfig() (*oidc.Provider, *oauth2.Config, error) {
-	keycloakAddress := config.Config.GetString(KeycloakAddressCfg)
-	keyCloakClientID := config.Config.GetString(KeyCloakClientIDCfg)
-	keyCloakClientSecret := config.Config.GetString(KeycloakClientSecretCfg)
-	keyCloakHost := config.Config.GetString(KeyCloakHostCfg)
-
-	// Ensure redirect URL has a scheme
-	if len(keyCloakHost) > 0 && keyCloakHost[0] != 'h' {
-		keyCloakHost = "http://" + keyCloakHost
+// getAuthStatus documentation
+// @Summary Get the authentication status
+// @Description Returns the authentication status, i.e. whether the Keycloak authentication is enabled and whether the current request is authenticated
+// @Tags Auth
+// @Produce json
+// @Success 200 {object} AuthStatusResponse
+// @Router /auth/status [get]
+func (a *AuthKeyCloakAPI) getAuthStatus() func(c *server.APICallContext) {
+	return func(c *server.APICallContext) {
+		keycloakEnabled := config.Config.GetBool(auth.KeycloakEnabledCfg)
+		authenticated := false
+		if keycloakEnabled && a.provider != nil && a.keyCloakConfig != nil {
+			token, err := auth.GetTokenFromCookie(c, a.provider, a.keyCloakConfig)
+			if err == nil {
+				if idTokenClaim, err := auth.GetClaims(a.provider, a.keyCloakConfig, token); err == nil {
+					if idTokenClaim.Email != "" {
+						if _, err := a.repo.FindAccount(idTokenClaim.Email); err == nil {
+							authenticated = true
+						}
+					}
+				}
+			}
+		}
+		c.JSON(http.StatusOK, AuthStatusResponse{
+			KeycloakEnabled: keycloakEnabled,
+			Authenticated:   authenticated,
+		})
 	}
-
-	provider, err := oidc.NewProvider(context.Background(), keycloakAddress)
-
-	keyCloakConfig := &oauth2.Config{
-		ClientID:     keyCloakClientID,
-		ClientSecret: keyCloakClientSecret,
-		RedirectURL:  keyCloakHost + "/api/v1/oauth",
-		Endpoint:     provider.Endpoint(),
-		Scopes:       []string{oidc.ScopeOpenID, "email"},
-	}
-	return provider, keyCloakConfig, err
 }
 
 // handleOAUTHResponse documentation
@@ -124,7 +126,7 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 			WithField("session", sessionState).
 			Info("code")
 
-		if currentState := States.FindAndDelete(state); currentState != nil {
+		if currentState := auth.States.FindAndDelete(state); currentState != nil {
 
 			token, err := getTokenFromKeyCloak(keyCloakConfig, code)
 			if err != nil {
@@ -132,9 +134,9 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 				return
 			}
 
-			WriteTokenToCookie(c, keyCloakConfig, provider, token)
+			auth.WriteTokenToCookie(c.Writer, keyCloakConfig, provider, token)
 
-			idTokenClaim, err := GetClaims(provider, keyCloakConfig, token)
+			idTokenClaim, err := auth.GetClaims(provider, keyCloakConfig, token)
 			if err != nil {
 				log.Error("Signup error", err)
 				c.Redirect(http.StatusUnauthorized, "/401")
@@ -143,7 +145,7 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 
 			a.tryStoreAccountIfSignup(idTokenClaim, currentState)
 
-			if _, err := a.db.FindAccount(idTokenClaim.Email); err == nil {
+			if _, err := a.repo.FindAccount(idTokenClaim.Email); err == nil {
 				c.Redirect(http.StatusFound, "/")
 			} else {
 				c.Redirect(http.StatusNotFound, "/401")
@@ -155,19 +157,19 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 	}
 }
 
-func (a *AuthKeyCloakAPI) tryStoreAccountIfSignup(idTokenClaim *IDTokenClaim, currentState *State) {
+func (a *AuthKeyCloakAPI) tryStoreAccountIfSignup(idTokenClaim *auth.IDTokenClaim, currentState *auth.State) {
 
 	log.Infof("Signup request %v", currentState.Signup)
 
 	if currentState.Signup {
-		_, err := a.db.NewAccount(idTokenClaim.Email, KEYCLOAK)
+		_, err := a.repo.NewAccount(idTokenClaim.Email, models.KEYCLOAK)
 		if err != nil {
 			log.Error("Account was already saved", err)
 		}
 	}
 }
 
-func getTokenFromKeyCloak(keyCloakConfig *oauth2.Config, code string) (*Token, error) {
+func getTokenFromKeyCloak(keyCloakConfig *oauth2.Config, code string) (*auth.Token, error) {
 	token, err := keyCloakConfig.Exchange(context.Background(), code)
 	if err != nil {
 		log.Error(err)
@@ -187,7 +189,8 @@ func getTokenFromKeyCloak(keyCloakConfig *oauth2.Config, code string) (*Token, e
 		return nil, err
 	}
 
-	storedToken := NewToken(rawIDToken)
+	storedToken := auth.NewToken(rawIDToken)
+	storedToken.RefreshToken = token.RefreshToken
 	return storedToken, nil
 }
 
@@ -201,15 +204,15 @@ func getTokenFromKeyCloak(keyCloakConfig *oauth2.Config, code string) (*Token, e
 func (a *AuthKeyCloakAPI) getKeyCloakToken(keyCloakConfig *oauth2.Config, provider *oidc.Provider) func(c *server.APICallContext) {
 	return func(c *server.APICallContext) {
 
-		if token, err := GetTokenFromCookie(c, provider, keyCloakConfig); err != nil {
+		if token, err := auth.GetTokenFromCookie(c, provider, keyCloakConfig); err != nil {
 			c.String(http.StatusNotFound, "you have to login first")
 		} else {
-			idTokenClaim, err := GetClaims(provider, keyCloakConfig, token)
+			idTokenClaim, err := auth.GetClaims(provider, keyCloakConfig, token)
 			if err != nil {
 				log.Error("Token Claims Not Found", err)
 				c.String(http.StatusNotFound, "try and login or signup again")
 			} else {
-				if _, err := a.db.FindAccount(idTokenClaim.Email); err == nil {
+				if _, err := a.repo.FindAccount(idTokenClaim.Email); err == nil {
 					log.Debug("Token Reused")
 					c.JSON(http.StatusOK, token)
 				} else {
@@ -221,9 +224,9 @@ func (a *AuthKeyCloakAPI) getKeyCloakToken(keyCloakConfig *oauth2.Config, provid
 	}
 }
 
-// getKeyCloakToken documentation
-// @Summary Login by creating a token
-// @Description Login by creating a token
+// getKeyCloakLogin documentation
+// @Summary Login via Keycloak
+// @Description Redirects to the Keycloak authorization code flow; set signup=true to register a new account
 // @Tags Auth
 // @Produce json
 // @Success 200 {integer} number
@@ -234,7 +237,7 @@ func (*AuthKeyCloakAPI) getKeyCloakLogin(keyCloakConfig *oauth2.Config) func(c *
 		signup := c.Query("signup")
 		url := c.Query("returnTo")
 
-		state := States.CreateState(url, signup == "true")
+		state := auth.States.CreateState(url, signup == "true")
 
 		authCodeURL := keyCloakConfig.AuthCodeURL(state.StateString)
 		log.Debugf("Open %s\n", authCodeURL)
@@ -252,7 +255,7 @@ func (*AuthKeyCloakAPI) getKeyCloakLogin(keyCloakConfig *oauth2.Config) func(c *
 // @Router /auth/keycloak/logout [get]
 func (*AuthKeyCloakAPI) handleLogout() func(c *server.APICallContext) {
 	return func(c *server.APICallContext) {
-		DeleteTokenCookie(c)
+		auth.DeleteTokenCookie(c.Writer)
 		c.JSON(http.StatusOK, nil)
 	}
 }

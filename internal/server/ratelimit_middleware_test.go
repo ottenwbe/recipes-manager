@@ -3,8 +3,11 @@
 package server
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -247,6 +250,23 @@ var _ = Describe("RateLimiter", func() {
 				rl.Allow("new-key")
 				remaining := rl.GetRemaining("new-key")
 				Expect(remaining).To(Equal(9))
+			})
+		})
+	})
+
+	Describe("NewRateLimitMiddleware", func() {
+		Context("handling a request", func() {
+			It("should allow the request and set the rate limit headers", func() {
+				handler := NewRateLimitMiddleware()
+
+				w := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(w)
+				c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/recipes", nil)
+				handler(c)
+
+				Expect(w.Code).To(Equal(http.StatusOK))
+				Expect(w.Header().Get("X-RateLimit-Limit")).NotTo(BeEmpty())
+				Expect(w.Header().Get("X-RateLimit-Remaining")).NotTo(BeEmpty())
 			})
 		})
 	})

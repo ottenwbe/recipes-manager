@@ -148,3 +148,31 @@ func (r *Recipe) ScaleTo(servings int8) {
 	r.Servings = servings
 	r.ScaleBy(factor)
 }
+
+// Type identifies the type of the account provider
+type Type int64
+
+// KEYCLOAK type
+const (
+	// KEYCLOAK type
+	KEYCLOAK Type = 0
+)
+
+// AccID identifies the account uniquely
+type AccID uuid.UUID
+
+// Account document that can be stored in the database
+type Account struct {
+	Name string `json:"name"`
+	ID   AccID  `json:"id"`
+	Type Type   `json:"type"`
+}
+
+// NewAccount is created with a specific name (eMail ID) and type (e.g., KEYCLOAK)
+func NewAccount(name string, accountType Type) *Account {
+	return &Account{
+		Name: name,
+		ID:   AccID(uuid.New()),
+		Type: accountType,
+	}
+}
