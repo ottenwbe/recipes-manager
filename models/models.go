@@ -4,6 +4,7 @@ package models
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
@@ -196,4 +197,87 @@ func NewAccount(name string, accountType Type) *Account {
 		ID:   AccID(uuid.New()),
 		Type: accountType,
 	}
+}
+
+// SourceType identifies the type of external source
+type SourceType string
+
+const (
+	// GoogleDriveSource is a Google Drive source (Phase 1)
+	GoogleDriveSource SourceType = "google-drive"
+	// DropboxSource is a Dropbox source (Future Phase)
+	DropboxSource SourceType = "dropbox"
+	// LocalSource is a local filesystem source (for testing, Phase 1)
+	LocalSource SourceType = "local"
+)
+
+// SourceSyncStatus represents the synchronization status of a source
+type SourceSyncStatus string
+
+const (
+	// SyncStatusUnknown means the sync status is not known
+	SyncStatusUnknown SourceSyncStatus = "unknown"
+	// SyncStatusSynced means the source is up to date
+	SyncStatusSynced SourceSyncStatus = "synced"
+	// SyncStatusSyncing means a sync is currently in progress
+	SyncStatusSyncing SourceSyncStatus = "syncing"
+	// SyncStatusError means the last sync failed
+	SyncStatusError SourceSyncStatus = "error"
+)
+
+// Source represents an external recipe source configuration
+type Source struct {
+	// ID is the unique identifier for this source
+	ID string `json:"id" bson:"_id"`
+
+	// Type is the type of source
+	Type SourceType `json:"type" bson:"type"`
+
+	// Name is a display name for this source
+	Name string `json:"name" bson:"name"`
+
+	// IsGlobal indicates if this is a global (system-wide) source
+	// If false, this source is only accessible via AccountSource mappings
+	IsGlobal bool `json:"isGlobal" bson:"isGlobal"`
+
+	// CreatedAt is when the source was created
+	CreatedAt time.Time `json:"createdAt" bson:"createdAt"`
+}
+
+// AccountSource represents a user's connection to an external recipe source
+type AccountSource struct {
+	// ID is the unique identifier for this account-source mapping
+	// (bson key "id" for consistency with the rest of the codebase, not "_id")
+	ID AccID `json:"id" bson:"id"`
+
+	// AccountID is the ID of the account that owns this source
+	AccountID AccID `json:"accountId" bson:"accountId"`
+
+	// SourceID is the ID of the source configuration
+	SourceID string `json:"sourceId" bson:"sourceId"`
+
+	// Type is the type of source (e.g., "google-drive", "dropbox")
+	Type SourceType `json:"type" bson:"type"`
+
+	// Name is a user-friendly name for this source connection
+	Name string `json:"name" bson:"name"`
+
+	// Config contains source-specific secrets (OAuth access/refresh tokens).
+	// NEVER serialized to JSON (json:"-") and NEVER logged. Stored
+	// ENCRYPTED at rest (app-level AES-GCM; see Security Considerations) —
+	// do NOT follow the existing global-source pattern of a plaintext
+	// token-<id>.json file on disk.
+	Config map[string]string `json:"-" bson:"config"`
+
+	// ConnectedAt is when the source was first connected
+	ConnectedAt time.Time `json:"connectedAt" bson:"connectedAt"`
+
+	// LastSyncedAt is when the source was last synchronized
+	LastSyncedAt time.Time `json:"lastSyncedAt" bson:"lastSyncedAt"`
+
+	// SyncStatus is the current synchronization status
+	SyncStatus SourceSyncStatus `json:"syncStatus" bson:"syncStatus"`
+
+	// Enabled indicates if this source is active
+	Enabled bool `json:"enabled" bson:"enabled"`
 }

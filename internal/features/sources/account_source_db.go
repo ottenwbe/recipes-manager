@@ -27,30 +27,30 @@ func NewMongoAccountSourceRepository(db *mongo.Database) *MongoAccountSourceRepo
 // GetAccountSources returns all sources for an account
 func (r *MongoAccountSourceRepository) GetAccountSources(accountID models.AccID) ([]*models.AccountSource, error) {
 	ctx := context.Background()
-	
+
 	filter := bson.M{"accountId": accountID}
 	cursor, err := r.collection.Find(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	var results []*models.AccountSource
 	if err := cursor.All(ctx, &results); err != nil {
 		return nil, err
 	}
-	
+
 	return results, nil
 }
 
 // GetAccountSource returns a specific account source
 func (r *MongoAccountSourceRepository) GetAccountSource(accountID models.AccID, sourceID string) (*models.AccountSource, error) {
 	ctx := context.Background()
-	
+
 	filter := bson.M{
 		"accountId": accountID,
-		"sourceId": sourceID,
+		"sourceId":  sourceID,
 	}
-	
+
 	var result models.AccountSource
 	err := r.collection.FindOne(ctx, filter).Decode(&result)
 	if err != nil {
@@ -59,14 +59,14 @@ func (r *MongoAccountSourceRepository) GetAccountSource(accountID models.AccID, 
 		}
 		return nil, err
 	}
-	
+
 	return &result, nil
 }
 
 // CreateAccountSource creates a new account-source mapping
 func (r *MongoAccountSourceRepository) CreateAccountSource(accountSource *models.AccountSource) error {
 	ctx := context.Background()
-	
+
 	_, err := r.collection.InsertOne(ctx, accountSource)
 	return err
 }
@@ -74,10 +74,10 @@ func (r *MongoAccountSourceRepository) CreateAccountSource(accountSource *models
 // UpdateAccountSource updates an account source
 func (r *MongoAccountSourceRepository) UpdateAccountSource(accountSource *models.AccountSource) error {
 	ctx := context.Background()
-	
+
 	filter := bson.M{"id": accountSource.ID}
 	update := bson.M{"$set": accountSource}
-	
+
 	_, err := r.collection.UpdateOne(ctx, filter, update)
 	return err
 }
@@ -85,12 +85,12 @@ func (r *MongoAccountSourceRepository) UpdateAccountSource(accountSource *models
 // DeleteAccountSource removes an account-source mapping
 func (r *MongoAccountSourceRepository) DeleteAccountSource(accountID models.AccID, sourceID string) error {
 	ctx := context.Background()
-	
+
 	filter := bson.M{
 		"accountId": accountID,
-		"sourceId": sourceID,
+		"sourceId":  sourceID,
 	}
-	
+
 	_, err := r.collection.DeleteOne(ctx, filter)
 	return err
 }
@@ -98,9 +98,9 @@ func (r *MongoAccountSourceRepository) DeleteAccountSource(accountID models.AccI
 // GetAccountSourceByID returns an account source by its ID
 func (r *MongoAccountSourceRepository) GetAccountSourceByID(id models.AccID) (*models.AccountSource, error) {
 	ctx := context.Background()
-	
+
 	filter := bson.M{"id": id}
-	
+
 	var result models.AccountSource
 	err := r.collection.FindOne(ctx, filter).Decode(&result)
 	if err != nil {
@@ -109,17 +109,17 @@ func (r *MongoAccountSourceRepository) GetAccountSourceByID(id models.AccID) (*m
 		}
 		return nil, err
 	}
-	
+
 	return &result, nil
 }
 
 // CreateIndexes creates the necessary indexes for the account_sources collection
 func (r *MongoAccountSourceRepository) CreateIndexes() error {
 	ctx := context.Background()
-	
+
 	indexes := []mongo.IndexModel{
 		{
-			Keys: bson.D{{Key: "accountId", Value: 1}},
+			Keys:    bson.D{{Key: "accountId", Value: 1}},
 			Options: options.Index().SetUnique(false),
 		},
 		{
@@ -130,11 +130,11 @@ func (r *MongoAccountSourceRepository) CreateIndexes() error {
 			Options: options.Index().SetUnique(true),
 		},
 		{
-			Keys: bson.D{{Key: "type", Value: 1}},
+			Keys:    bson.D{{Key: "type", Value: 1}},
 			Options: options.Index().SetUnique(false),
 		},
 	}
-	
+
 	_, err := r.collection.Indexes().CreateMany(ctx, indexes)
 	return err
 }

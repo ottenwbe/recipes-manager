@@ -40,12 +40,12 @@ type SourceClient interface {
 
 // SourceDescription describes the sourceClient in detail
 type SourceDescription struct {
-	ID          SourceID        `json:"id"`
-	Name        string          `json:"name"`
-	Connected   bool            `json:"connected"`
-	Version     string          `json:"version"`
-	AccountID   *models.AccID   `json:"accountId,omitempty"`
-	OAuthConfig *oauth2.Config  `json:"-"`
+	ID          SourceID       `json:"id"`
+	Name        string         `json:"name"`
+	Connected   bool           `json:"connected"`
+	Version     string         `json:"version"`
+	AccountID   *models.AccID  `json:"accountId,omitempty"`
+	OAuthConfig *oauth2.Config `json:"-"`
 }
 
 // NewSourceDescription is the designated way to create a SourceDescription

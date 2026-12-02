@@ -74,6 +74,96 @@ var _ = Describe("sourceClient repository", func() {
 		})
 
 	})
+
+	Context("account-specific sources", func() {
+		var (
+			source testSource
+			accA   = models.AccID(uuid.New())
+			accB   = models.AccID(uuid.New())
+			shared = SourceID(uuid.New()) // same source ID used globally and per account
+		)
+
+		BeforeEach(func() {
+			source = testSource(uuid.New())
+		})
+
+		It("global and account sources with the same ID do not collide", func() {
+			s := NewSources()
+			globalDesc := NewSourceDescription(shared, "global", "0.1.0", nil)
+			Expect(s.Add(globalDesc, source)).To(Succeed())
+			Expect(s.AddForAccount(NewSourceDescription(shared, "account", "0.1.0", nil), source, accA)).To(Succeed())
+
+			// global listing still only shows the global source
+			globalList, err := s.List()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(globalList).To(HaveLen(1))
+			Expect(globalList[shared].Name).To(Equal("global"))
+
+			// the account sees its own source (marked with the account) plus globals
+			accountList, err := s.ListByAccount(accA)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(accountList).To(HaveLen(1))
+			Expect(accountList[shared].Name).To(Equal("account"))
+			Expect(accountList[shared].AccountID).ToNot(BeNil())
+			Expect(*accountList[shared].AccountID).To(Equal(accA))
+
+			// another account sees only the global source
+			otherList, err := s.ListByAccount(accB)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(otherList).To(HaveLen(1))
+			Expect(otherList[shared].Name).To(Equal("global"))
+		})
+
+		It("ListByAccount never returns another account's sources", func() {
+			s := NewSources()
+			Expect(s.AddForAccount(NewSourceDescription(shared, "a-only", "0.1.0", nil), source, accA)).To(Succeed())
+
+			list, err := s.ListByAccount(accB)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(list).To(BeEmpty())
+		})
+
+		It("ClientByAccount/DescriptionByAccount reject other accounts", func() {
+			s := NewSources()
+			Expect(s.AddForAccount(NewSourceDescription(shared, "a-only", "0.1.0", nil), source, accA)).To(Succeed())
+
+			_, err := s.ClientByAccount(accB, shared)
+			Expect(err).To(HaveOccurred())
+			_, err = s.DescriptionByAccount(accB, shared)
+			Expect(err).To(HaveOccurred())
+
+			_, err = s.ClientByAccount(accA, shared)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("RemoveByAccount only removes the owning account's source", func() {
+			s := NewSources()
+			Expect(s.AddForAccount(NewSourceDescription(shared, "a-only", "0.1.0", nil), source, accA)).To(Succeed())
+
+			Expect(s.RemoveByAccount(accB, shared)).ToNot(Succeed())
+			_, err := s.ClientByAccount(accA, shared)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(s.RemoveByAccount(accA, shared)).To(Succeed())
+			_, err = s.ClientByAccount(accA, shared)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("GetAccountID returns the owning account or zero for global", func() {
+			s := NewSources()
+			globalID := SourceID(uuid.New())
+			Expect(s.Add(NewSourceDescription(globalID, "global", "0.1.0", nil), source)).To(Succeed())
+			Expect(s.AddForAccount(NewSourceDescription(shared, "a-only", "0.1.0", nil), source, accA)).To(Succeed())
+
+			owner, err := s.GetAccountID(shared)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(owner).To(Equal(accA))
+
+			owner, err = s.GetAccountID(globalID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(owner).To(Equal(models.AccID{}))
+		})
+	})
 })
 
 type testSource uuid.UUID
