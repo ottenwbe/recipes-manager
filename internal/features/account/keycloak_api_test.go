@@ -21,6 +21,23 @@ var (
 	handler   server.Handler
 )
 
+// waitForServer polls the auth status endpoint until the test server is ready
+func waitForServer() {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp, err := http.Get("http://localhost:8080/api/v1/auth/status")
+		if err == nil {
+			resp.Body.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			Fail("timed out waiting for the auth test server to be ready")
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 var _ = Describe("Keycloak API", func() {
 	BeforeEach(func() {
 		handler = server.NewHandler("*")
@@ -50,9 +67,9 @@ var _ = Describe("Keycloak API", func() {
 			AddAuthAPIsToHandler(handler, database)
 			appServer = server.NewServerWithAddress(handler)
 			appServer.Run()
-			time.Sleep(500 * time.Millisecond)
+			waitForServer()
 
-			resp, err := http.Get("http://localhost:8090/api/v1/auth/keycloak/token")
+			resp, err := http.Get("http://localhost:8080/api/v1/auth/keycloak/token")
 
 			Expect(err).To(BeNil())
 			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
@@ -64,9 +81,9 @@ var _ = Describe("Keycloak API", func() {
 			AddAuthAPIsToHandler(handler, database)
 			appServer = server.NewServerWithAddress(handler)
 			appServer.Run()
-			time.Sleep(500 * time.Millisecond)
+			waitForServer()
 
-			resp, err := http.Get("http://localhost:8090/api/v1/auth/status")
+			resp, err := http.Get("http://localhost:8080/api/v1/auth/status")
 
 			Expect(err).To(BeNil())
 			Expect(resp.StatusCode).To(Equal(http.StatusOK))
