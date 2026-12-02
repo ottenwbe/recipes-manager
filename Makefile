@@ -110,6 +110,10 @@ smoke-test: ; $(info $(M) running smoke test…) @ ## Run smoke tests
 	@chmod +x smoke_test.sh
 	@./smoke_test.sh
 
+.PHONY: migrate-owners
+migrate-owners: ; $(info $(M) assigning owners to legacy recipes…) @ ## Assign a system account as owner of recipes without one
+	@$(GO) run ./cmd/migrateowners
+
 # Misc
 
 .PHONY: docker-arm

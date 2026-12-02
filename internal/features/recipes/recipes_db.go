@@ -12,6 +12,7 @@ import (
 // Recipes interface is an abstraction for the provider of a collection of recipes, i.e., a data-base or a cache
 type Recipes interface {
 	List() []*models.Recipe
+	ListByOwner(owner models.AccID) []*models.Recipe
 	IDs(filterQuery *models.RecipeSearchFilter) models.RecipeList
 	Num() int64
 	Get(id models.RecipeID) *models.Recipe

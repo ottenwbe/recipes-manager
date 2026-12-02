@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
@@ -19,6 +20,16 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+// apiBaseURL returns the base URL of the test server based on the configured
+// server address (html.address), so tests do not depend on a hardcoded port.
+func apiBaseURL() string {
+	addr := config.Config.GetString(server.AddressCfg)
+	if strings.HasPrefix(addr, ":") {
+		return "http://localhost" + addr
+	}
+	return "http://" + addr
+}
 
 var (
 	appServer *server.Server
@@ -56,7 +67,7 @@ var _ = Describe("recipesAPI", func() {
 
 	Context("Creating the API V1", func() {
 		It("should get created", func() {
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(200))
 		})
@@ -71,7 +82,7 @@ var _ = Describe("recipesAPI", func() {
 				recipes.Remove(expectedID)
 			}()
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes?name=retrieve")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?name=retrieve")
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(200))
@@ -90,7 +101,7 @@ var _ = Describe("recipesAPI", func() {
 				recipes.Remove(expectedID)
 			}()
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes?description=details")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=details")
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(200))
@@ -113,7 +124,7 @@ var _ = Describe("recipesAPI", func() {
 				recipes.Remove(expectedID2)
 			}()
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes?description=find&name=search")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=find&name=search")
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(200))
@@ -133,7 +144,7 @@ var _ = Describe("recipesAPI", func() {
 				recipes.Remove(expectedID)
 			}()
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes?description=find")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=find")
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(200))
@@ -148,7 +159,7 @@ var _ = Describe("recipesAPI", func() {
 		It("can retrieve an recipe by id", func() {
 			expectedRecipe, _ := createRandomRecipes(1, recipes) //recipes
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes/" + expectedRecipe[0].ID.String())
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + expectedRecipe[0].ID.String())
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(200))
@@ -161,7 +172,7 @@ var _ = Describe("recipesAPI", func() {
 		It("can retrieve an recipe by id and scale the recipe", func() {
 			id := createAndPersistDefaultRecipe(recipes)
 
-			resp, err := http.Get(fmt.Sprintf("http://localhost:8080/api/v1/recipes/%v?servings=2", id.String()))
+			resp, err := http.Get(fmt.Sprintf(apiBaseURL()+"/api/v1/recipes/%v?servings=2", id.String()))
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(200))
@@ -175,7 +186,7 @@ var _ = Describe("recipesAPI", func() {
 
 	Context("Get Recipes Pictures", func() {
 		It("returns a 404 when no recipe exists", func() {
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes/" + models.InvalidRecipeID().String() + "/pictures")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + models.InvalidRecipeID().String() + "/pictures")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(404))
 		})
@@ -199,7 +210,7 @@ var _ = Describe("recipesAPI", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes/" + id.String() + "/pictures")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + id.String() + "/pictures")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(200))
 
@@ -216,7 +227,7 @@ var _ = Describe("recipesAPI", func() {
 		It("returns a 404 when no recipe exists ", func() {
 			recipes.Clear()
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes-random")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-random")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(404))
 		})
@@ -225,7 +236,7 @@ var _ = Describe("recipesAPI", func() {
 			recipes.Clear()
 			_, expectedRecipesIDs := createRandomRecipes(10, recipes) //recipes
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes-random")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-random")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(200))
 
@@ -241,7 +252,7 @@ var _ = Describe("recipesAPI", func() {
 
 			_ = createAndPersistDefaultRecipe(recipes)
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes-random?servings=2")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-random?servings=2")
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(200))
@@ -259,7 +270,7 @@ var _ = Describe("recipesAPI", func() {
 
 			_, _ = createRandomRecipes(10, recipes)
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes-count")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-count")
 			Expect(err).ToNot(HaveOccurred())
 
 			result, err := io.ReadAll(resp.Body)
@@ -272,7 +283,7 @@ var _ = Describe("recipesAPI", func() {
 		It("returns the amount of persisted recipes", func() {
 			recipes.Clear()
 
-			resp, err := http.Get("http://localhost:8080/api/v1/recipes-count")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-count")
 			Expect(err).ToNot(HaveOccurred())
 
 			result, err := io.ReadAll(resp.Body)
@@ -287,7 +298,7 @@ var _ = Describe("recipesAPI", func() {
 		It("is not possible with malformed documents", func() {
 			recipes.Clear()
 
-			resp, err := http.Post("http://localhost:8080/api/v1/recipes", "application/json", bytes.NewBuffer(nil))
+			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(nil))
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(400))
@@ -302,7 +313,7 @@ var _ = Describe("recipesAPI", func() {
 			recipe := models.Recipe{Servings: 2, Name: POSTTEST, Description: POSTDESCRIPTION}
 			recipeJSON, _ := json.Marshal(recipe)
 
-			resp, err := http.Post("http://localhost:8080/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
+			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
 			Expect(err).ToNot(HaveOccurred())
 
 			retrievedRecipe, err := recipes.GetByName(POSTTEST)
@@ -319,7 +330,7 @@ var _ = Describe("recipesAPI", func() {
 		It("removes a persisted recipe", func() {
 			id := createAndPersistDefaultRecipe(recipes)
 			client := &http.Client{}
-			request, _ := http.NewRequest(http.MethodDelete, "http://localhost:8080/api/v1/recipes/"+id.String(), bytes.NewBuffer(nil))
+			request, _ := http.NewRequest(http.MethodDelete, apiBaseURL()+"/api/v1/recipes/"+id.String(), bytes.NewBuffer(nil))
 			response, err := client.Do(request)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.StatusCode).To(Equal(http.StatusNoContent))
@@ -337,7 +348,7 @@ var _ = Describe("recipesAPI", func() {
 			recipe := models.Recipe{Servings: 2, Name: POSTTEST, Description: POSTDESCRIPTION}
 			recipeJSON, _ := json.Marshal(recipe)
 
-			_, err := http.Post("http://localhost:8080/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
+			_, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
 			Expect(err).ToNot(HaveOccurred())
 
 			// update recipe
@@ -348,7 +359,7 @@ var _ = Describe("recipesAPI", func() {
 			client := &http.Client{}
 			recipeJSON, _ = json.Marshal(recipe)
 			retrievedRecipe, _ := recipes.GetByName(POSTTEST)
-			request, _ := http.NewRequest(http.MethodPut, "http://localhost:8080/api/v1/recipes/"+retrievedRecipe.ID.String(), bytes.NewBuffer(recipeJSON))
+			request, _ := http.NewRequest(http.MethodPut, apiBaseURL()+"/api/v1/recipes/"+retrievedRecipe.ID.String(), bytes.NewBuffer(recipeJSON))
 			request.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(request)
 			Expect(err).ToNot(HaveOccurred())

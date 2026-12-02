@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/db"
 
 	"github.com/ottenwbe/recipes-manager/models"
@@ -78,6 +79,28 @@ func (m *MongoRecipeDB) List() (recipes []*models.Recipe) {
 	return
 }
 
+// ListByOwner returns all recipes owned by the given account
+func (m *MongoRecipeDB) ListByOwner(owner models.AccID) (recipes []*models.Recipe) {
+
+	collection := m.getRecipesCollection()
+
+	recipes = make([]*models.Recipe, 0)
+	c, cancel := createContext()
+	defer cancel()
+	cursor, err := collection.Find(c, bson.M{"owner": owner})
+	if err != nil {
+		log.WithError(err).Info("Error while finding recipes by owner in MongoDB")
+		return
+	}
+	defer func() { _ = cursor.Close(c) }()
+	err = cursor.All(c, &recipes)
+	if err != nil {
+		log.WithError(err).Info("Error while finding recipes by owner in MongoDB")
+		return
+	}
+	return
+}
+
 // Num counts the number of recipes in the db
 func (m *MongoRecipeDB) Num() int64 {
 
@@ -114,6 +137,16 @@ func RecipeToBsonM(searchQuery *models.RecipeSearchFilter) bson.M {
 		query["$or"] = queryPart
 	} else if len(queryPart) == 1 {
 		query = queryPart[0]
+	}
+
+	// The owner filter is combined with AND, not OR, so it must not join queryPart
+	if searchQuery.Owner != models.AccID(uuid.Nil) {
+		ownerQuery := bson.M{"owner": searchQuery.Owner}
+		if len(query) == 0 {
+			query = ownerQuery
+		} else {
+			query = bson.M{"$and": []bson.M{query, ownerQuery}}
+		}
 	}
 
 	return query
@@ -412,9 +445,16 @@ func (*MongoRecipeDB) createDefaultRecipeIndex(c *mongo.Collection) error {
 		Options: options.Index().SetUnique(true).SetSparse(true),
 	}
 
+	indexOwner := mongo.IndexModel{
+		Keys: bson.M{ // index in ascending order
+			"owner": 1,
+		},
+		Options: options.Index().SetUnique(false).SetSparse(true),
+	}
+
 	ctx, cancel := createContext()
 	defer cancel()
-	_, err := c.Indexes().CreateMany(ctx, []mongo.IndexModel{indexID, indexName})
+	_, err := c.Indexes().CreateMany(ctx, []mongo.IndexModel{indexID, indexName, indexOwner})
 	if err != nil {
 		log.WithError(err).Info("idx error")
 	}

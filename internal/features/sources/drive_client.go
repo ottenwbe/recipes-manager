@@ -173,6 +173,20 @@ func (r *driveRecipes) List() []*models.Recipe {
 	return r.recipes
 }
 
+// ListByOwner returns all recipes owned by the given account.
+// Recipes from a Google Drive source are not owned by a local account,
+// so this returns the matching subset of the cached recipes (usually empty).
+func (r *driveRecipes) ListByOwner(owner models.AccID) []*models.Recipe {
+	r.ensureCache()
+	owned := make([]*models.Recipe, 0)
+	for _, recipe := range r.recipes {
+		if recipe.Owner == owner {
+			owned = append(owned, recipe)
+		}
+	}
+	return owned
+}
+
 const (
 	// DriveEnabledCfg key for the configuration
 	DriveEnabledCfg = "drive.enabled"

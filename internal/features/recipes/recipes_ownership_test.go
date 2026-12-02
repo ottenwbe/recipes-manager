@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: MIT
+
+package recipes
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/ottenwbe/recipes-manager/internal/config"
+	"github.com/ottenwbe/recipes-manager/internal/db"
+	"github.com/ottenwbe/recipes-manager/internal/features/account"
+	"github.com/ottenwbe/recipes-manager/internal/server"
+	"github.com/ottenwbe/recipes-manager/internal/server/auth"
+	"github.com/ottenwbe/recipes-manager/models"
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+// withAccount returns a middleware that simulates an authenticated account
+// in the gin context, like the keycloak auth middleware does.
+func withAccount(acc *models.Account) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set(account.AccountContextKey, acc)
+		c.Next()
+	}
+}
+
+func doRequest(handler http.Handler, method, path string, body []byte) *httptest.ResponseRecorder {
+	var req *http.Request
+	if body != nil {
+		req = httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req = httptest.NewRequest(method, path, nil)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+var _ = Describe("recipe ownership", func() {
+
+	Context("RecipeToBsonM with owner filter", func() {
+		It("combines the owner filter with AND", func() {
+			owner := models.AccID(uuid.MustParse("11111111-1111-1111-1111-111111111111"))
+			result := RecipeToBsonM(&models.RecipeSearchFilter{Name: "hi", Owner: owner})
+
+			expected := bson.M{"$and": []bson.M{
+				{"name": bson.M{"$regex": "hi"}},
+				{"owner": owner},
+			}}
+			Expect(result).To(Equal(expected))
+		})
+
+		It("uses only the owner filter when no other filter is set", func() {
+			owner := models.AccID(uuid.MustParse("22222222-2222-2222-2222-222222222222"))
+			result := RecipeToBsonM(&models.RecipeSearchFilter{Owner: owner})
+
+			Expect(result).To(Equal(bson.M{"owner": owner}))
+		})
+
+		It("ignores the zero owner", func() {
+			result := RecipeToBsonM(&models.RecipeSearchFilter{Name: "hi"})
+
+			Expect(result).To(Equal(bson.M{"name": bson.M{"$regex": "hi"}}))
+		})
+	})
+
+	Context("db", func() {
+		var (
+			coreDB   db.DB
+			recipeDB RecipeDB
+			ownerA   models.AccID
+			ownerB   models.AccID
+			recipeA  *models.Recipe
+			recipeB  *models.Recipe
+		)
+
+		BeforeEach(func() {
+			addr := config.Config.GetString(db.RecipeDBHostCfg)
+			var err error
+			coreDB, err = db.NewDatabaseClient(addr)
+			Expect(err).ToNot(HaveOccurred())
+			recipeDB, err = NewRecipeDB(coreDB)
+			Expect(err).ToNot(HaveOccurred())
+
+			ownerA = models.AccID(uuid.New())
+			ownerB = models.AccID(uuid.New())
+			recipeA = models.NewRecipe(models.NewRecipeID())
+			recipeA.Name = "ownership-db-a"
+			recipeA.Owner = ownerA
+			recipeB = models.NewRecipe(models.NewRecipeID())
+			recipeB.Name = "ownership-db-b"
+			recipeB.Owner = ownerB
+			Expect(recipeDB.Insert(recipeA)).To(Succeed())
+			Expect(recipeDB.Insert(recipeB)).To(Succeed())
+		})
+
+		AfterEach(func() {
+			_ = recipeDB.Remove(recipeA.ID)
+			_ = recipeDB.Remove(recipeB.ID)
+			_ = coreDB.Close()
+		})
+
+		It("ListByOwner returns only the recipes of the given owner", func() {
+			owned := recipeDB.ListByOwner(ownerA)
+
+			Expect(owned).To(HaveLen(1))
+			Expect(owned[0].ID).To(Equal(recipeA.ID))
+			Expect(owned[0].Owner).To(Equal(ownerA))
+		})
+
+		It("IDs filters by owner", func() {
+			result := recipeDB.IDs(&models.RecipeSearchFilter{Owner: ownerB})
+
+			Expect(result.Recipes).To(ConsistOf(recipeB.ID.String()))
+		})
+	})
+
+	Context("api", func() {
+		var (
+			coreDB   db.DB
+			recipeDB RecipeDB
+			ownerA   *models.Account
+			ownerB   *models.Account
+		)
+
+		BeforeEach(func() {
+			gin.SetMode(gin.TestMode)
+			config.Config.SetDefault(auth.KeycloakEnabledCfg, true)
+
+			addr := config.Config.GetString(db.RecipeDBHostCfg)
+			var err error
+			coreDB, err = db.NewDatabaseClient(addr)
+			Expect(err).ToNot(HaveOccurred())
+			recipeDB, err = NewRecipeDB(coreDB)
+			Expect(err).ToNot(HaveOccurred())
+
+			ownerA = models.NewAccount("owner-a@example.com", models.KEYCLOAK)
+			ownerB = models.NewAccount("owner-b@example.com", models.KEYCLOAK)
+		})
+
+		AfterEach(func() {
+			config.Config.SetDefault(auth.KeycloakEnabledCfg, false)
+			_ = coreDB.Close()
+		})
+
+		newAPIHandler := func(middleware ...gin.HandlerFunc) http.Handler {
+			handler := server.NewHandler("*", middleware...)
+			Expect(AddRecipesAPIToHandler(handler, recipeDB)).To(Succeed())
+			return handler
+		}
+
+		It("POST assigns the authenticated account as owner", func() {
+			handler := newAPIHandler(withAccount(ownerA))
+
+			body, _ := json.Marshal(models.Recipe{Name: "owned-by-a", Servings: 2})
+			rec := doRequest(handler, http.MethodPost, "/api/v1/recipes", body)
+
+			Expect(rec.Code).To(Equal(http.StatusCreated))
+			var created models.Recipe
+			Expect(json.Unmarshal(rec.Body.Bytes(), &created)).To(Succeed())
+			Expect(created.Owner).To(Equal(ownerA.ID))
+
+			stored := recipeDB.Get(created.ID)
+			Expect(stored.ID).ToNot(Equal(models.InvalidRecipeID()))
+			Expect(stored.Owner).To(Equal(ownerA.ID))
+			_ = recipeDB.Remove(created.ID)
+		})
+
+		It("POST returns 401 when no account is authenticated", func() {
+			handler := newAPIHandler() // no account middleware
+
+			body, _ := json.Marshal(models.Recipe{Name: "anonymous"})
+			rec := doRequest(handler, http.MethodPost, "/api/v1/recipes", body)
+
+			Expect(rec.Code).To(Equal(http.StatusUnauthorized))
+		})
+
+		It("POST works without an account when keycloak is disabled (dev mode)", func() {
+			config.Config.SetDefault(auth.KeycloakEnabledCfg, false)
+			handler := newAPIHandler()
+
+			body, _ := json.Marshal(models.Recipe{Name: "dev-mode"})
+			rec := doRequest(handler, http.MethodPost, "/api/v1/recipes", body)
+
+			Expect(rec.Code).To(Equal(http.StatusCreated))
+			var created models.Recipe
+			Expect(json.Unmarshal(rec.Body.Bytes(), &created)).To(Succeed())
+			Expect(created.Owner).To(Equal(models.AccID(uuid.Nil)))
+			_ = recipeDB.Remove(created.ID)
+		})
+
+		It("PUT returns 403 for a non-owner", func() {
+			recipe := models.NewRecipe(models.NewRecipeID())
+			recipe.Name = "owned-by-a"
+			recipe.Owner = ownerA.ID
+			Expect(recipeDB.Insert(recipe)).To(Succeed())
+			defer func() { _ = recipeDB.Remove(recipe.ID) }()
+
+			handler := newAPIHandler(withAccount(ownerB))
+			body, _ := json.Marshal(models.Recipe{Name: "hijacked"})
+			rec := doRequest(handler, http.MethodPut, "/api/v1/recipes/"+recipe.ID.String(), body)
+
+			Expect(rec.Code).To(Equal(http.StatusForbidden))
+		})
+
+		It("PUT succeeds for the owner and keeps the owner unchanged", func() {
+			recipe := models.NewRecipe(models.NewRecipeID())
+			recipe.Name = "owned-by-a"
+			recipe.Owner = ownerA.ID
+			Expect(recipeDB.Insert(recipe)).To(Succeed())
+			defer func() { _ = recipeDB.Remove(recipe.ID) }()
+
+			handler := newAPIHandler(withAccount(ownerA))
+			body, _ := json.Marshal(models.Recipe{Name: "renamed", Owner: ownerB.ID}) // client tries to change the owner
+			rec := doRequest(handler, http.MethodPut, "/api/v1/recipes/"+recipe.ID.String(), body)
+
+			Expect(rec.Code).To(Equal(http.StatusNoContent))
+			stored := recipeDB.Get(recipe.ID)
+			Expect(stored.Name).To(Equal("renamed"))
+			Expect(stored.Owner).To(Equal(ownerA.ID))
+		})
+
+		It("DELETE returns 403 for a non-owner and 204 for the owner", func() {
+			recipe := models.NewRecipe(models.NewRecipeID())
+			recipe.Name = "owned-by-a"
+			recipe.Owner = ownerA.ID
+			Expect(recipeDB.Insert(recipe)).To(Succeed())
+
+			nonOwnerHandler := newAPIHandler(withAccount(ownerB))
+			rec := doRequest(nonOwnerHandler, http.MethodDelete, "/api/v1/recipes/"+recipe.ID.String(), nil)
+			Expect(rec.Code).To(Equal(http.StatusForbidden))
+			Expect(recipeDB.Get(recipe.ID).ID).ToNot(Equal(models.InvalidRecipeID()))
+
+			ownerHandler := newAPIHandler(withAccount(ownerA))
+			rec = doRequest(ownerHandler, http.MethodDelete, "/api/v1/recipes/"+recipe.ID.String(), nil)
+			Expect(rec.Code).To(Equal(http.StatusNoContent))
+			Expect(recipeDB.Get(recipe.ID).ID).To(Equal(models.InvalidRecipeID()))
+		})
+
+		It("GET /recipes/me returns only the recipes of the authenticated account", func() {
+			recipeA := models.NewRecipe(models.NewRecipeID())
+			recipeA.Name = "mine"
+			recipeA.Owner = ownerA.ID
+			recipeB := models.NewRecipe(models.NewRecipeID())
+			recipeB.Name = "not-mine"
+			recipeB.Owner = ownerB.ID
+			Expect(recipeDB.Insert(recipeA)).To(Succeed())
+			Expect(recipeDB.Insert(recipeB)).To(Succeed())
+			defer func() {
+				_ = recipeDB.Remove(recipeA.ID)
+				_ = recipeDB.Remove(recipeB.ID)
+			}()
+
+			handler := newAPIHandler(withAccount(ownerA))
+			rec := doRequest(handler, http.MethodGet, "/api/v1/recipes/me", nil)
+
+			Expect(rec.Code).To(Equal(http.StatusOK))
+			var mine []*models.Recipe
+			Expect(json.Unmarshal(rec.Body.Bytes(), &mine)).To(Succeed())
+			Expect(mine).To(HaveLen(1))
+			Expect(mine[0].ID).To(Equal(recipeA.ID))
+			Expect(mine[0].Owner).To(Equal(ownerA.ID))
+		})
+
+		It("GET /recipes/me returns 401 when no account is authenticated", func() {
+			handler := newAPIHandler()
+
+			rec := doRequest(handler, http.MethodGet, "/api/v1/recipes/me", nil)
+
+			Expect(rec.Code).To(Equal(http.StatusUnauthorized))
+		})
+	})
+})

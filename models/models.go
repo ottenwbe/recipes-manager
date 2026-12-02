@@ -86,6 +86,7 @@ type RecipeSearchFilter struct {
 	Name        string   `json:"name"`
 	Ingredient  []string `json:"ingredients"`
 	Description string   `json:"description"`
+	Owner       AccID    `json:"owner,omitempty"`
 }
 
 // Recipe model
@@ -96,6 +97,7 @@ type Recipe struct {
 	Description string        `json:"description"`
 	PictureLink []string      `json:"pictureLink"`
 	Servings    int8          `json:"servings"`
+	Owner       AccID         `json:"owner"`
 }
 
 // NewInvalidRecipe returns an empty Recipe object. The ID of the returned Recipe is InvalidRecipeID.
