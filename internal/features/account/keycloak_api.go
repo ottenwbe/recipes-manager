@@ -49,7 +49,7 @@ func AddAuthAPIsToHandler(handler server.Handler, database db.DB) {
 			return
 		}
 
-		provider, keyCloakConfig, err := newKeycloakProviderAndConfig()
+		provider, keyCloakConfig, err := auth.NewKeycloakProviderAndConfig()
 		if err != nil {
 			log.WithField("Component", "Auth Keycloak API").Fatalf("Failed to prepare API: %v", err)
 		}
@@ -109,10 +109,6 @@ func (a *AuthKeyCloakAPI) getAuthStatus() func(c *server.APICallContext) {
 	}
 }
 
-func newKeycloakProviderAndConfig() (*oidc.Provider, *oauth2.Config, error) {
-	return auth.NewKeycloakProviderAndConfig()
-}
-
 // NewAuthMiddleware creates a gin authentication middleware that authenticates
 // api calls via keycloak. The actual token verification is delegated to a
 // generic OAuth 2.0 / OpenID Connect middleware. If keycloak authentication is
@@ -123,7 +119,7 @@ func NewAuthMiddleware(database db.DB) gin.HandlerFunc {
 			c.Next()
 		}
 	}
-	provider, keyCloakConfig, err := newKeycloakProviderAndConfig()
+	provider, keyCloakConfig, err := auth.NewKeycloakProviderAndConfig()
 	if err != nil {
 		log.WithError(err).Fatalf("Failed to prepare Keycloak API: %v", err)
 	}
