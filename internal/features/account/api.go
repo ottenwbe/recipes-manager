@@ -4,7 +4,6 @@ package account
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -176,11 +175,8 @@ func getTokenFromKeyCloak(keyCloakConfig *oauth2.Config, code string) (*auth.Tok
 		return nil, err
 	}
 
-	s, err := json.Marshal(token) // #nosec
-	if err != nil {
-		log.Error("Could Not Unmarshal Token", err)
-	}
-	log.Debugf("Token received %s", s)
+	// Never log the token itself: it contains the access and refresh tokens
+	log.Debug("Token received from Keycloak")
 
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok || rawIDToken == "" {

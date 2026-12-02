@@ -8,6 +8,7 @@ import (
 
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
@@ -15,6 +16,16 @@ import (
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/server"
 )
+
+// apiBaseURL returns the base URL of the test server based on the configured
+// server address (html.address), so tests do not depend on a hardcoded port.
+func apiBaseURL() string {
+	addr := config.Config.GetString(server.AddressCfg)
+	if strings.HasPrefix(addr, ":") {
+		return "http://localhost" + addr
+	}
+	return "http://" + addr
+}
 
 var (
 	database  db.DB
@@ -26,7 +37,7 @@ var (
 func waitForServer() {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		resp, err := http.Get("http://localhost:8080/api/v1/auth/status")
+		resp, err := http.Get(apiBaseURL() + "/api/v1/auth/status")
 		if err == nil {
 			resp.Body.Close()
 			return
@@ -73,7 +84,7 @@ var _ = Describe("Keycloak API", func() {
 			appServer.Run()
 			waitForServer()
 
-			resp, err := http.Get("http://localhost:8080/api/v1/auth/keycloak/token")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/auth/keycloak/token")
 
 			Expect(err).To(BeNil())
 			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
@@ -88,7 +99,7 @@ var _ = Describe("Keycloak API", func() {
 			appServer.Run()
 			waitForServer()
 
-			resp, err := http.Get("http://localhost:8080/api/v1/auth/status")
+			resp, err := http.Get(apiBaseURL() + "/api/v1/auth/status")
 
 			Expect(err).To(BeNil())
 			Expect(resp.StatusCode).To(Equal(http.StatusOK))

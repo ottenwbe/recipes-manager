@@ -86,6 +86,7 @@ type RecipeSearchFilter struct {
 	Name        string   `json:"name"`
 	Ingredient  []string `json:"ingredients"`
 	Description string   `json:"description"`
+	Owner       AccID    `json:"owner,omitempty"`
 }
 
 // Recipe model
@@ -96,6 +97,7 @@ type Recipe struct {
 	Description string        `json:"description"`
 	PictureLink []string      `json:"pictureLink"`
 	Servings    int8          `json:"servings"`
+	Owner       AccID         `json:"owner"`
 }
 
 // NewInvalidRecipe returns an empty Recipe object. The ID of the returned Recipe is InvalidRecipeID.
@@ -160,6 +162,25 @@ const (
 
 // AccID identifies the account uniquely
 type AccID uuid.UUID
+
+// MarshalJSON serializes the AccID as a UUID string (instead of a raw byte array)
+func (a AccID) MarshalJSON() ([]byte, error) {
+	return json.Marshal(uuid.UUID(a).String())
+}
+
+// UnmarshalJSON parses a UUID string into the AccID
+func (a *AccID) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return err
+	}
+	*a = AccID(id)
+	return nil
+}
 
 // Account document that can be stored in the database
 type Account struct {

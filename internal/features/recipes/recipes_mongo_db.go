@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/db"
 
 	"github.com/ottenwbe/recipes-manager/models"
@@ -78,6 +80,28 @@ func (m *MongoRecipeDB) List() (recipes []*models.Recipe) {
 	return
 }
 
+// ListByOwner returns all recipes owned by the given account
+func (m *MongoRecipeDB) ListByOwner(owner models.AccID) (recipes []*models.Recipe) {
+
+	collection := m.getRecipesCollection()
+
+	recipes = make([]*models.Recipe, 0)
+	c, cancel := createContext()
+	defer cancel()
+	cursor, err := collection.Find(c, bson.M{"owner": owner})
+	if err != nil {
+		log.WithError(err).Info("Error while finding recipes by owner in MongoDB")
+		return
+	}
+	defer func() { _ = cursor.Close(c) }()
+	err = cursor.All(c, &recipes)
+	if err != nil {
+		log.WithError(err).Info("Error while finding recipes by owner in MongoDB")
+		return
+	}
+	return
+}
+
 // Num counts the number of recipes in the db
 func (m *MongoRecipeDB) Num() int64 {
 
@@ -100,13 +124,18 @@ func RecipeToBsonM(searchQuery *models.RecipeSearchFilter) bson.M {
 	var queryPart = make([]bson.M, 0)
 
 	if searchQuery.Name != "" {
-		queryPart = append(queryPart, bson.M{"name": bson.M{"$regex": searchQuery.Name}})
+		// QuoteMeta: user input must never be used as a raw regex (ReDoS)
+		queryPart = append(queryPart, bson.M{"name": bson.M{"$regex": regexp.QuoteMeta(searchQuery.Name)}})
 	}
 	if searchQuery.Description != "" {
-		queryPart = append(queryPart, bson.M{"description": bson.M{"$regex": searchQuery.Description}})
+		queryPart = append(queryPart, bson.M{"description": bson.M{"$regex": regexp.QuoteMeta(searchQuery.Description)}})
 	}
 	if len(searchQuery.Ingredient) > 0 {
-		rgx := fmt.Sprintf("(%v)", strings.Join(searchQuery.Ingredient, "|"))
+		escaped := make([]string, 0, len(searchQuery.Ingredient))
+		for _, ingredient := range searchQuery.Ingredient {
+			escaped = append(escaped, regexp.QuoteMeta(ingredient))
+		}
+		rgx := fmt.Sprintf("(%v)", strings.Join(escaped, "|"))
 		queryPart = append(queryPart, bson.M{"ingredients": bson.M{"$elemMatch": bson.M{"name": bson.M{"$regex": rgx}}}})
 	}
 
@@ -114,6 +143,16 @@ func RecipeToBsonM(searchQuery *models.RecipeSearchFilter) bson.M {
 		query["$or"] = queryPart
 	} else if len(queryPart) == 1 {
 		query = queryPart[0]
+	}
+
+	// The owner filter is combined with AND, not OR, so it must not join queryPart
+	if searchQuery.Owner != models.AccID(uuid.Nil) {
+		ownerQuery := bson.M{"owner": searchQuery.Owner}
+		if len(query) == 0 {
+			query = ownerQuery
+		} else {
+			query = bson.M{"$and": []bson.M{query, ownerQuery}}
+		}
 	}
 
 	return query
@@ -307,6 +346,46 @@ func (m *MongoRecipeDB) Update(id models.RecipeID, recipe *models.Recipe) error 
 	return nil
 }
 
+// UpdateByOwner atomically replaces a recipe only if it is owned by the given
+// account. Returns ErrNotFoundOrNotOwned if no recipe matches id AND owner,
+// so the ownership check cannot be bypassed by a race between check and update.
+func (m *MongoRecipeDB) UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
+
+	collection := m.getRecipesCollection()
+
+	c, cancel := createContext()
+	defer cancel()
+	result, err := collection.ReplaceOne(c, bson.M{"id": id, "owner": owner}, recipe)
+	if err != nil {
+		log.WithError(err).Error("Could not update recipe")
+		return err
+	}
+	if result.MatchedCount == 0 {
+		return ErrNotFoundOrNotOwned
+	}
+
+	return nil
+}
+
+// RemoveByOwner atomically deletes a recipe only if it is owned by the given
+// account. Returns ErrNotFoundOrNotOwned if no recipe matches id AND owner.
+func (m *MongoRecipeDB) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
+
+	collection := m.getRecipesCollection()
+
+	c, cancel := createContext()
+	defer cancel()
+	result := collection.FindOneAndDelete(c, bson.M{"id": id, "owner": owner})
+	if err := result.Err(); err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return ErrNotFoundOrNotOwned
+		}
+		return err
+	}
+
+	return nil
+}
+
 // Insert a recipe into the database
 func (m *MongoRecipeDB) Insert(recipe *models.Recipe) error {
 
@@ -412,9 +491,16 @@ func (*MongoRecipeDB) createDefaultRecipeIndex(c *mongo.Collection) error {
 		Options: options.Index().SetUnique(true).SetSparse(true),
 	}
 
+	indexOwner := mongo.IndexModel{
+		Keys: bson.M{ // index in ascending order
+			"owner": 1,
+		},
+		Options: options.Index().SetUnique(false).SetSparse(true),
+	}
+
 	ctx, cancel := createContext()
 	defer cancel()
-	_, err := c.Indexes().CreateMany(ctx, []mongo.IndexModel{indexID, indexName})
+	_, err := c.Indexes().CreateMany(ctx, []mongo.IndexModel{indexID, indexName, indexOwner})
 	if err != nil {
 		log.WithError(err).Info("idx error")
 	}

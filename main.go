@@ -11,6 +11,7 @@ import (
 	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/internal/features/sources"
 	"github.com/ottenwbe/recipes-manager/internal/server"
+	"github.com/ottenwbe/recipes-manager/internal/server/auth"
 	"github.com/ottenwbe/recipes-manager/internal/version"
 )
 
@@ -31,6 +32,8 @@ func main() {
 }
 
 func run() error {
+
+	warnOnInsecureConfig()
 
 	// configure the cooking app
 	database, err := newDatabase()
@@ -61,6 +64,21 @@ func run() error {
 	log.Info("Stopping cooking application")
 
 	return nil
+}
+
+// warnOnInsecureConfig logs prominent warnings when the service runs with a
+// configuration that weakens security (e.g., authentication disabled or
+// wildcard CORS while cookie-based auth is in use).
+func warnOnInsecureConfig() {
+	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
+		log.Warn("SECURITY WARNING: keycloak authentication is DISABLED — all write operations " +
+			"(create/update/delete recipes) are unauthenticated and recipe ownership is not enforced. " +
+			"Do not run like this in production!")
+	}
+	if config.Config.GetString(server.CorsOriginCfg) == "*" {
+		log.Warn("SECURITY WARNING: CORS origin is wildcard '*' — cross-origin requests are allowed " +
+			"from any origin (without credentials). Configure html.cors.origin to the UI origin.")
+	}
 }
 
 func newDatabase() (db.DB, error) {

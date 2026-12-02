@@ -51,13 +51,13 @@ var _ = Describe("models", func() {
 
 	Context("conversion", func() {
 		It("should be able to convert a recipe to a string", func() {
-			expected := "{\"id\":\"\",\"name\":\"\",\"components\":null,\"description\":\"\",\"pictureLink\":null,\"servings\":0}"
+			expected := "{\"id\":\"\",\"name\":\"\",\"components\":null,\"description\":\"\",\"pictureLink\":null,\"servings\":0,\"owner\":\"00000000-0000-0000-0000-000000000000\"}"
 			retrieved := &Recipe{}
 			Expect(retrieved.String()).To(Equal(expected))
 		})
 
 		It("should be able to convert a recipe to a json byte string", func() {
-			expected := []byte("{\"id\":\"\",\"name\":\"\",\"components\":null,\"description\":\"\",\"pictureLink\":null,\"servings\":0}")
+			expected := []byte("{\"id\":\"\",\"name\":\"\",\"components\":null,\"description\":\"\",\"pictureLink\":null,\"servings\":0,\"owner\":\"00000000-0000-0000-0000-000000000000\"}")
 			r := &Recipe{}
 			Expect(r.JSON()).To(Equal(expected))
 		})

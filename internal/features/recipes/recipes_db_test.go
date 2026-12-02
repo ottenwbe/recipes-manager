@@ -37,6 +37,18 @@ var _ = Describe("recipes db", func() {
 
 			Expect(expectedResult).To(Equal(result))
 		})
+
+		It("escapes regex special characters in user input (no regex injection)", func() {
+			result := RecipeToBsonM(&models.RecipeSearchFilter{Name: "a.b*c($"})
+
+			Expect(result).To(Equal(bson.M{"name": bson.M{"$regex": `a\.b\*c\(\$`}}))
+		})
+
+		It("escapes regex special characters in ingredient search", func() {
+			result := RecipeToBsonM(&models.RecipeSearchFilter{Ingredient: []string{"salt (fine)"}})
+
+			Expect(result).To(Equal(bson.M{"ingredients": bson.M{"$elemMatch": bson.M{"name": bson.M{"$regex": `(salt \(fine\))`}}}}))
+		})
 	})
 
 	Context("connection", func() {

@@ -5,14 +5,18 @@ package server
 import (
 	"net/http"
 
+	"github.com/gin-gonic/gin"
 	"github.com/ottenwbe/recipes-manager/internal/version"
 )
 
 // AddServerAPIToHandler constructs the base API for the server, i.e., version and health
 func AddServerAPIToHandler(handler Handler, healthCheck func() error) {
-	v1 := handler.API(1)
-	v1.GET("/version", prepareVersionRoutes)
-	v1.GET("/health", func(c *APICallContext) { prepareHealthRoute(c, healthCheck) })
+	// Register infrastructure endpoints at root level for compatibility with
+	// Kubernetes liveness/readiness probes and load balancer health checks
+	if gh, ok := handler.(*ginHandler); ok {
+		gh.handler.GET("/version", func(c *gin.Context) { prepareVersionRoutes(c) })
+		gh.handler.GET("/health", func(c *gin.Context) { prepareHealthRoute(c, healthCheck) })
+	}
 }
 
 // Version example

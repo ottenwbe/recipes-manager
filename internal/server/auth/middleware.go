@@ -25,8 +25,13 @@ const AuthContextKey = "auth"
 // "Authorization: Bearer <token>" header. If token verification fails, a refresh
 // token is used to obtain a new token (with rotation) before failing.
 //
-// exemptPathPrefixes contains the path prefixes that do not require authentication,
-// e.g., "/api/v1/auth" for login endpoints or "/api/v1/health" for infra endpoints.
+// exemptPathPrefixes contains the path prefixes that do not require authentication
+// for any HTTP method, e.g., "/api/v1/auth" for login endpoints or "/api/v1/health"
+// for infra endpoints.
+//
+// exemptGETPathPrefixes contains path prefixes that do not require authentication
+// for read-only GET requests only. This allows public read access (e.g., listing
+// recipes) while writes on the same paths still require a valid token.
 //
 // onAuthenticated is called after successful verification. It receives the
 // verified claims and may reject the request (by returning an error), in which
@@ -35,15 +40,13 @@ func NewOAuthMiddleware(
 	provider *oidc.Provider,
 	config *oauth2.Config,
 	exemptPathPrefixes []string,
+	exemptGETPathPrefixes []string,
 	onAuthenticated func(c *gin.Context, claims map[string]interface{}) error,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		requestPath := c.Request.URL.Path
-		for _, prefix := range exemptPathPrefixes {
-			if strings.HasPrefix(requestPath, prefix) {
-				c.Next()
-				return
-			}
+		if isPathExempt(c.Request.URL.Path, c.Request.Method, exemptPathPrefixes, exemptGETPathPrefixes) {
+			c.Next()
+			return
 		}
 
 		token := extractBearerToken(c)
@@ -115,6 +118,25 @@ func NewOAuthMiddleware(
 		c.Set(AuthContextKey, claims)
 		c.Next()
 	}
+}
+
+// isPathExempt reports whether the request path is exempt from authentication.
+// Paths matching exemptPathPrefixes are exempt for all methods; paths matching
+// exemptGETPathPrefixes are exempt for GET requests only.
+func isPathExempt(path string, method string, exemptPathPrefixes []string, exemptGETPathPrefixes []string) bool {
+	for _, prefix := range exemptPathPrefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	if method == http.MethodGet {
+		for _, prefix := range exemptGETPathPrefixes {
+			if strings.HasPrefix(path, prefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // extractBearerToken reads the bearer token from the authorization header

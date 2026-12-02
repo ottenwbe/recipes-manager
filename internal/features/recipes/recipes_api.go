@@ -6,11 +6,16 @@ package recipes
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 
+	"github.com/google/uuid"
+	"github.com/ottenwbe/recipes-manager/internal/config"
+	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/server"
+	"github.com/ottenwbe/recipes-manager/internal/server/auth"
 
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
@@ -27,6 +32,8 @@ const (
 	INGREDIENT = "ingredient"
 	// DESCRIPTION keyword used as part of the url
 	DESCRIPTION = "description"
+	// OWNER keyword used as part of the url
+	OWNER = "owner"
 )
 
 // API for recipes
@@ -69,6 +76,9 @@ func (rAPI *API) prepareV1API() {
 
 	// GET the list of recipes
 	v1.GET("/recipes", rAPI.getRecipes)
+
+	// GET the recipes of the authenticated account
+	v1.GET("/recipes/me", rAPI.getMyRecipes)
 
 	// POST a new recipe
 	v1.POST("/recipes", rAPI.postRecipes)
@@ -182,6 +192,7 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 // @Param name query string false "Search for a specific name"
 // @Param description query string false "Search for a specific term in a description"
 // @Param ingredient query string false "Search for a specific ingredient"
+// @Param owner query string false "Filter by owner account id (UUID)"
 // @Produce json
 // @Success 200 {object} models.RecipeList
 // @Router /recipes [get]
@@ -195,6 +206,24 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 	log.WithField("json", string(debugFilterJSON)).Debug("Get Recipes")
 
 	c.JSON(http.StatusOK, rAPI.recipes.IDs(searchFilter))
+}
+
+// getMyRecipes example
+// @Summary Get the recipes of the authenticated account
+// @Description All recipes owned by the authenticated account are returned. Requires authentication.
+// @Tags Recipes
+// @Produce json
+// @Success 200 {array} models.Recipe
+// @Failure 401 {object} map[string]string
+// @Router /recipes/me [get]
+func (rAPI *API) getMyRecipes(c *server.APICallContext) {
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, rAPI.recipes.ListByOwner(acc.ID))
 }
 
 // getRecipe documentation
@@ -229,14 +258,16 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 
 // putRecipe example
 // @Summary Update a specific models.Recipe
-// @Description A specific recipe is updated
+// @Description A specific recipe is updated. Only the owner of the recipe may update it.
 // @Tags Recipes
 // @Param recipe path string true "models.Recipe ID"
 // @Param message body models.Recipe true "models.Recipe"
 // @Accept json
 // @Produce json
-// @Success 200
 // @Success 204
+// @Failure 401 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Failure 404 {object} map[string]string
 // @Router /recipes/r/{recipe} [put]
 func (rAPI *API) putRecipe(c *server.APICallContext) {
 
@@ -244,21 +275,39 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 	log.WithField("id", recipeID).Debug("Put models.Recipe called")
 
 	// 1. Check if recipe is valid
-	if rAPI.recipes.Get(recipeID).ID == models.InvalidRecipeID() {
+	existing := rAPI.recipes.Get(recipeID)
+	if existing.ID == models.InvalidRecipeID() {
 		c.JSON(http.StatusNotFound, server.H{"error": "recipe not found", "id": recipeID})
 		return
 	}
 
-	// 2. Bind the request body
+	// 2. Verify ownership
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		return
+	}
+	if existing.Owner != acc.ID {
+		c.JSON(http.StatusForbidden, server.H{"error": "you can only edit your own recipes", "id": recipeID})
+		return
+	}
+
+	// 3. Bind the request body
 	var recipe models.Recipe
 	if err := c.BindJSON(&recipe); err != nil {
 		c.JSON(http.StatusBadRequest, server.H{"error": "invalid json format"})
 		return
 	}
 
-	// 3. Perform the update
-	recipe.ID = recipeID // Ensure the ID from the URL is used, not from the body
-	if err := rAPI.recipes.Update(recipeID, &recipe); err != nil {
+	// 4. Perform the update; the ID and the owner from the URL/existing recipe are authoritative.
+	// UpdateByOwner makes the ownership check atomic with the update.
+	recipe.ID = recipeID          // Ensure the ID from the URL is used, not from the body
+	recipe.Owner = existing.Owner // The owner cannot be changed via update
+	if err := rAPI.recipes.UpdateByOwner(recipeID, acc.ID, &recipe); err != nil {
+		if errors.Is(err, ErrNotFoundOrNotOwned) {
+			c.JSON(http.StatusForbidden, server.H{"error": "you can only edit your own recipes", "id": recipeID})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, server.H{"error": "could not update recipe"})
 	} else {
 		c.Status(http.StatusNoContent)
@@ -267,14 +316,21 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 
 // postRecipes example
 // @Summary Add a new models.Recipe
-// @Description Adds a new recipe, the id will automatically be overridden by the backend
+// @Description Adds a new recipe, the id will automatically be overridden by the backend and the owner is set to the authenticated account. Requires authentication.
 // @Tags Recipes
 // @Param message body models.Recipe true "models.Recipe"
 // @Accept json
 // @Produce json
-// @Success 201
+// @Success 201 {object} models.Recipe
+// @Failure 401 {object} map[string]string
 // @Router /recipes [post]
 func (rAPI *API) postRecipes(c *server.APICallContext) {
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		return
+	}
+
 	var recipe models.Recipe
 	if err := c.BindJSON(&recipe); err != nil {
 		c.JSON(http.StatusBadRequest, server.H{"error": "invalid json format"})
@@ -282,31 +338,74 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 	}
 
 	recipe.ID = models.NewRecipeID() // Assign a new ID, ignoring any client-provided ID
+	recipe.Owner = acc.ID            // The owner is always the authenticated account, not the client
 	if err := rAPI.recipes.Insert(&recipe); err != nil {
 		c.JSON(http.StatusInternalServerError, server.H{"error": "could not persist recipe"})
 	} else {
-		c.Status(http.StatusCreated)
+		c.JSON(http.StatusCreated, recipe)
 	}
 }
 
 // deleteRecipe example
 // @Summary Delete a models.Recipe
-// @Description Deletes a recipe by id
+// @Description Deletes a recipe by id. Only the owner of the recipe may delete it.
 // @Tags Recipes
 // @Param recipe path string true "models.Recipe ID"
-// @Accept json
 // @Produce json
-// @Success 200
 // @Success 204
+// @Failure 401 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Failure 404 {object} map[string]string
 // @Router /recipes/r/{recipe} [delete]
 func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
-	if err := rAPI.recipes.Remove(recipeID); err != nil {
+
+	existing := rAPI.recipes.Get(recipeID)
+	if existing.ID == models.InvalidRecipeID() {
+		c.JSON(http.StatusNotFound, server.H{"error": "recipe not found", "id": recipeID})
+		return
+	}
+
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		return
+	}
+	if existing.Owner != acc.ID {
+		c.JSON(http.StatusForbidden, server.H{"error": "you can only delete your own recipes", "id": recipeID})
+		return
+	}
+
+	// RemoveByOwner makes the ownership check atomic with the delete
+	if err := rAPI.recipes.RemoveByOwner(recipeID, acc.ID); err != nil {
+		if errors.Is(err, ErrNotFoundOrNotOwned) {
+			c.JSON(http.StatusForbidden, server.H{"error": "you can only delete your own recipes", "id": recipeID})
+			return
+		}
 		log.WithError(err).Error("Could not Delete models.Recipe")
 		c.JSON(http.StatusInternalServerError, server.H{"error": "could not delete recipe", "id": recipeID})
 	} else {
 		c.Status(http.StatusNoContent) // 204 is more idiomatic for a successful DELETE with no body
 	}
+}
+
+// currentAccount returns the account of the authenticated user from the gin
+// context (set by the auth middleware under account.AccountContextKey).
+// When keycloak authentication is disabled, a zero account is returned so that
+// writes stay possible in dev mode; such recipes get the zero AccID as owner.
+func currentAccount(c *server.APICallContext) (*models.Account, error) {
+	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
+		return &models.Account{}, nil
+	}
+	value, exists := c.Get(account.AccountContextKey)
+	if !exists {
+		return nil, errors.New("authentication required")
+	}
+	acc, ok := value.(*models.Account)
+	if !ok || acc == nil {
+		return nil, errors.New("authentication required")
+	}
+	return acc, nil
 }
 
 func extractServings(query url.Values) int8 {
@@ -341,5 +440,19 @@ func extractSearchFilter(query url.Values) *models.RecipeSearchFilter {
 		Ingredient:  extractIngredientSearchArray(query),
 		Name:        extractSearchString(query, NAME),
 		Description: extractSearchString(query, DESCRIPTION),
+		Owner:       extractOwner(query),
 	}
+}
+
+func extractOwner(query url.Values) models.AccID {
+	owner := extractSearchString(query, OWNER)
+	if owner == "" {
+		return models.AccID(uuid.Nil)
+	}
+	id, err := uuid.Parse(owner)
+	if err != nil {
+		log.WithError(err).Error("Could not parse owner query parameter")
+		return models.AccID(uuid.Nil)
+	}
+	return models.AccID(id)
 }

@@ -11,9 +11,18 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// exemptPathPrefixes are the path prefixes that do not require authentication,
-// e.g., "/api/v1/auth" for login endpoints or "/api/v1/health" for infra endpoints.
-var exemptPathPrefixes = []string{"/api/v1/auth", "/api/v1/oauth", "/api/v1/version", "/api/v1/health"}
+// exemptPathPrefixes are the path prefixes that do not require authentication
+// for any HTTP method, e.g., "/api/v1/auth" for login endpoints or
+// "/health" for infra endpoints.
+var exemptPathPrefixes = []string{
+	"/api/v1/auth", "/api/v1/oauth",
+	"/version", "/health",
+}
+
+// exemptGETPathPrefixes are path prefixes that allow unauthenticated read-only
+// (GET) access, e.g., viewing recipes. Writes on the same paths still require
+// authentication.
+var exemptGETPathPrefixes = []string{"/api/v1/recipes"}
 
 // NewAuthMiddleware creates a gin authentication middleware that authenticates
 // api calls via keycloak. The actual token verification is delegated to a
@@ -48,6 +57,7 @@ func newAuthMiddleware(onAuthenticated func(c *gin.Context, claims map[string]in
 		provider,
 		keyCloakConfig,
 		exemptPathPrefixes,
+		exemptGETPathPrefixes,
 		onAuthenticated,
 	)
 }

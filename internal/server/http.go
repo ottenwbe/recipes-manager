@@ -31,6 +31,10 @@ const (
 	AddressCfg = "html.address"
 	// CorsOriginCfg key for configuration
 	CorsOriginCfg = "html.cors.origin"
+
+	// MaxRequestBodyBytes limits the size of a request body (1 MB) to prevent
+	// memory-exhaustion via oversized payloads on endpoints that bind JSON
+	MaxRequestBodyBytes = 1 << 20
 )
 
 func init() {
@@ -216,13 +220,23 @@ func NewServerWithAddress(handler http.Handler) *Server {
 		Address: config.Config.GetString(AddressCfg),
 		server: &http.Server{
 			Addr:           config.Config.GetString(AddressCfg),
-			Handler:        handler,
+			Handler:        limitRequestBody(handler),
 			ReadTimeout:    5 * time.Second,
 			WriteTimeout:   10 * time.Second,
 			IdleTimeout:    30 * time.Second,
 			MaxHeaderBytes: 1 << 20, // 1 MB
 		},
 		stopWaitGroup: &sync.WaitGroup{}}
+}
+
+// limitRequestBody wraps the handler so that request bodies are capped at
+// MaxRequestBodyBytes; larger bodies make body reads fail (handlers respond
+// with 4xx) instead of exhausting memory.
+func limitRequestBody(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBodyBytes)
+		handler.ServeHTTP(w, r)
+	})
 }
 
 // Run the server for the API

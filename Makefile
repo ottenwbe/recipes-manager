@@ -23,6 +23,12 @@ GO      = go
 GOFMT   = gofmt
 GOVET   = go vet
 
+# QA tools are pinned via tool directives in go.mod (see the "tool" section)
+GINKGO      = $(GO) tool github.com/onsi/ginkgo/v2/ginkgo
+SWAG        = $(GO) tool github.com/swaggo/swag/cmd/swag
+GOSEC       = $(GO) tool github.com/securego/gosec/v2/cmd/gosec
+GOVULNCHECK = $(GO) tool golang.org/x/vuln/cmd/govulncheck
+
 M = $(shell printf "\033[34;1m▶\033[0m")
 
 DOCKER_NETWORK_NAME				?= recipes-manager-net
@@ -67,31 +73,36 @@ start: fmt ; $(info $(M) running the app locally…) @ ## Run the program's snap
 # Quality and Testing
 
 .PHONY: verify
-verify: mod-verify vet security-scan test; $(info $(M) QA steps…) @ ## Run all QA steps
+verify: mod-verify fmt-check vet security-scan test; $(info $(M) QA steps…) @ ## Run all QA steps
 	@echo "End of QA steps..."
 
 .PHONY: mod-verify
 mod-verify: ; $(info $(M) verifying modules…) @ ## Run go mod verify
 	@$(GO) mod verify
 
+.PHONY: fmt-check
+fmt-check: ; $(info $(M) checking gofmt formatting…) @ ## Fail if any file is not gofmt-formatted (CI gate)
+	@files=$$($(GOFMT) -s -l .); \
+	if [ -n "$$files" ]; then \
+		echo "The following files are not gofmt-formatted:"; \
+		echo "$$files"; \
+		exit 1; \
+	fi
+
 .PHONY: vet
 vet: ; $(info $(M) running vet…) @ ## Run go vet
 	@$(GOVET) ./...
 
 .PHONY: security-scan
-security-scan: go-vuln-check gosec; $(info $(M) running security scan…) @ ## Run security vulnerability scans
+security-scan: go-vuln-check gosec; $(info $(M) running security scan…) @ ## Run security vulnerability scans (fail on findings)
 
 .PHONY: go-vuln-check
-go-vuln-check: ; $(info $(M) checking for Go vulnerabilities…) @ ## Check for known Go vulnerabilities
-	@echo "Running Go vulnerability check..."
-	@$(GO) install golang.org/x/vuln/cmd/govulncheck@latest 2>/dev/null || true
-	@$(GO) run golang.org/x/vuln/cmd/govulncheck@latest ./... 2>/dev/null || echo "Note: govulncheck requires Go 1.18+. Install with: go install golang.org/x/vuln/cmd/govulncheck@latest"
+go-vuln-check: ; $(info $(M) checking for Go vulnerabilities…) @ ## Check for known Go vulnerabilities (pinned via go.mod tool directive)
+	@$(GOVULNCHECK) ./...
 
 .PHONY: gosec
-gosec: ; $(info $(M) running Go security checks…) @ ## Run Go-specific security checks
-	@echo "Running gosec security scanner..."
-	@$(GO) install github.com/securego/gosec/v2/cmd/gosec@latest 2>/dev/null || true
-	@$(GO) run github.com/securego/gosec/v2/cmd/gosec@latest -exclude-dir=vendor -severity=medium ./... 2>/dev/null || echo "Note: gosec not available. Install with: go install github.com/securego/gosec/v2/cmd/gosec@latest"
+gosec: ; $(info $(M) running Go security checks…) @ ## Run Go-specific security checks (pinned via go.mod tool directive)
+	@$(GOSEC) -exclude-dir=vendor -severity=medium ./...
 
 .PHONY: sbom
 sbom: ; $(info $(M) creating SBOM...) @ ## Create SBOM
@@ -109,6 +120,10 @@ test: ; $(info $(M) running tests…) @ ## Run tests
 smoke-test: ; $(info $(M) running smoke test…) @ ## Run smoke tests
 	@chmod +x smoke_test.sh
 	@./smoke_test.sh
+
+.PHONY: migrate-owners
+migrate-owners: ; $(info $(M) assigning owners to legacy recipes…) @ ## Assign a system account as owner of recipes without one
+	@$(GO) run ./cmd/migrateowners
 
 # Misc
 
@@ -200,7 +215,7 @@ endif
 
 .PHONY: api-docu
 api-docu: ## Create the API documentation
-	@swag init --exclude vendor
+	@$(SWAG) init --exclude vendor
 
 .PHONY: help
 help:

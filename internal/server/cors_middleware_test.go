@@ -15,22 +15,36 @@ import (
 var _ = Describe("corsMiddleware", func() {
 
 	Context("with wildcard origin configuration", func() {
-		It("should echo back the request origin as allowed origin", func() {
+		It("should answer with the wildcard and never echo the request origin", func() {
 			g := &ginHandler{corsOrigin: "*"}
 			handler := g.corsMiddleware()
 
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
 			c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/recipes", nil)
-			c.Request.Header.Set("Origin", "http://localhost:3000")
+			c.Request.Header.Set("Origin", "http://evil.example.com")
 			handler(c)
 
-			Expect(w.Header().Get("Access-Control-Allow-Origin")).To(Equal("http://localhost:3000"))
+			Expect(w.Header().Get("Access-Control-Allow-Origin")).To(Equal("*"))
+		})
+
+		It("should not set Access-Control-Allow-Credentials for a wildcard origin", func() {
+			g := &ginHandler{corsOrigin: "*"}
+			handler := g.corsMiddleware()
+
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/recipes", nil)
+			c.Request.Header.Set("Origin", "http://evil.example.com")
+			handler(c)
+
+			// Credentials + arbitrary origins would allow credentialed CSRF
+			Expect(w.Header().Get("Access-Control-Allow-Credentials")).To(BeEmpty())
 		})
 	})
 
 	Context("with configured origin", func() {
-		It("should allow requests from the configured origin", func() {
+		It("should allow requests from the configured origin with credentials", func() {
 			g := &ginHandler{corsOrigin: "http://localhost:3000"}
 			handler := g.corsMiddleware()
 
@@ -41,6 +55,7 @@ var _ = Describe("corsMiddleware", func() {
 			handler(c)
 
 			Expect(w.Header().Get("Access-Control-Allow-Origin")).To(Equal("http://localhost:3000"))
+			Expect(w.Header().Get("Access-Control-Allow-Credentials")).To(Equal("true"))
 		})
 
 		It("should forbid requests from a non allowed origin", func() {
