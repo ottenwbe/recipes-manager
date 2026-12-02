@@ -20,8 +20,6 @@ import (
 )
 
 // AuthStatusResponse is the response of the authentication status endpoint
-
-// AuthStatusResponse is the response of the authentication status endpoint
 type AuthStatusResponse struct {
 	KeycloakEnabled bool `json:"keycloakEnabled"`
 	Authenticated   bool `json:"authenticated"`
