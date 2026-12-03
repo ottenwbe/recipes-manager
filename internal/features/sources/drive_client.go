@@ -260,6 +260,49 @@ func (c *DriveClient) RecipesForAccount(accountID models.AccID) recipes.Recipes 
 	return nil
 }
 
+// RefreshForAccount refreshes the account's OAuth token when it is expired or
+// invalid, persists it (encrypted) and updates the cached connection.
+// Returns an error if the account has no connection at all.
+func (c *DriveClient) RefreshForAccount(accountID models.AccID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	tok, ok := c.accountTokens[accountID]
+	if !ok || tok == nil {
+		// Fall back to the persisted (encrypted) token file
+		var err error
+		tok, err = c.tokenFromFileForAccount(accountID)
+		if err != nil {
+			return fmt.Errorf("no connection for account: %w", err)
+		}
+	}
+
+	if tok.Valid() {
+		return nil // still valid
+	}
+
+	accountConfig, err := c.oAuthLoginConfigForAccount()
+	if err != nil {
+		return err
+	}
+	newTok, err := accountConfig.TokenSource(context.Background(), tok).Token()
+	if err != nil {
+		return fmt.Errorf("could not refresh token for account: %w", err)
+	}
+	if err := c.saveTokenForAccount(accountID, newTok); err != nil {
+		return err
+	}
+	c.accountTokens[accountID] = newTok
+	return c.configureDriveConnectionForAccount(accountConfig, accountID, newTok)
+}
+
+// ExportRecipesForAccount is not supported: the Google Drive source is
+// read-only (recipes are imported from Drive documents, never written back),
+// consistent with driveRecipes.Insert/Remove returning models.NotSupportedError.
+func (c *DriveClient) ExportRecipesForAccount(accountID models.AccID, recipes []*models.Recipe) (int, error) {
+	return 0, errors.New(models.NotSupportedError + ": export to Google Drive")
+}
+
 // DisconnectAccount revokes the account's token at Google and removes the
 // connection (memory + token file) for the given account
 func (c *DriveClient) DisconnectAccount(accountID models.AccID) error {

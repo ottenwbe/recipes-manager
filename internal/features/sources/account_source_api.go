@@ -5,6 +5,7 @@ package sources
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
@@ -44,6 +45,13 @@ func AddAccountSourcesAPIToHandler(
 func (a *AccountSourceAPI) PrepareAPI(router server.Handler) {
 	v1 := router.API(1)
 
+	// The ownership middleware guards every route with a :sourceId parameter:
+	// it verifies the authenticated account owns the source (IDOR protection)
+	// before the handler runs.
+	guard := func(next func(c *server.APICallContext)) func(c *server.APICallContext) {
+		return chainMiddleware(AccountSourceMiddleware(a.accountSourceService), next)
+	}
+
 	// Account-specific source endpoints
 	// List all sources connected to the authenticated account
 	v1.GET("/accounts/me/sources", a.listAccountSources)
@@ -52,31 +60,31 @@ func (a *AccountSourceAPI) PrepareAPI(router server.Handler) {
 	v1.POST("/accounts/me/sources", a.connectAccountSource)
 
 	// Get details of a specific account source
-	v1.GET("/accounts/me/sources/:sourceId", a.getAccountSource)
+	v1.GET("/accounts/me/sources/:sourceId", guard(a.getAccountSource))
 
 	// Update an account source (e.g., rename)
-	v1.PUT("/accounts/me/sources/:sourceId", a.updateAccountSource)
+	v1.PUT("/accounts/me/sources/:sourceId", guard(a.updateAccountSource))
 
 	// Disconnect a source from the account
-	v1.DELETE("/accounts/me/sources/:sourceId", a.disconnectAccountSource)
+	v1.DELETE("/accounts/me/sources/:sourceId", guard(a.disconnectAccountSource))
 
 	// OAuth callback for account-specific sources
-	v1.GET("/accounts/me/sources/:sourceId/oauth", a.oauthCallback)
+	v1.GET("/accounts/me/sources/:sourceId/oauth", guard(a.oauthCallback))
 
 	// Initiate OAuth flow for account-specific sources
-	v1.GET("/accounts/me/sources/:sourceId/connect", a.oauthConnect)
+	v1.GET("/accounts/me/sources/:sourceId/connect", guard(a.oauthConnect))
 
 	// Trigger manual sync for a source
-	v1.POST("/accounts/me/sources/:sourceId/sync", a.triggerSync)
+	v1.POST("/accounts/me/sources/:sourceId/sync", guard(a.triggerSync))
 
 	// Get sync status of a source
-	v1.GET("/accounts/me/sources/:sourceId/status", a.getSyncStatus)
+	v1.GET("/accounts/me/sources/:sourceId/status", guard(a.getSyncStatus))
 
 	// Import recipes from account source
-	v1.PATCH("/accounts/me/sources/:sourceId/recipes", a.importFromAccountSource)
+	v1.PATCH("/accounts/me/sources/:sourceId/recipes", guard(a.importFromAccountSource))
 
 	// Export recipes to account source
-	v1.POST("/accounts/me/sources/:sourceId/recipes", a.exportToAccountSource)
+	v1.POST("/accounts/me/sources/:sourceId/recipes", guard(a.exportToAccountSource))
 }
 
 // listAccountSources lists all sources connected to the authenticated account
@@ -401,25 +409,25 @@ func (a *AccountSourceAPI) importFromAccountSource(c *server.APICallContext) {
 		return
 	}
 
-	// Trigger sync which will import recipes
-	if err := a.syncService.SyncAccountSource(acc.ID, sourceID); err != nil {
-		log.WithError(err).Error("Failed to sync and import recipes")
-		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to import recipes"})
-		return
-	}
-
-	// Get the account source to return the count
-	accountSource, err := a.accountSourceService.GetAccountSource(acc.ID, sourceID)
+	// Trigger sync which will import recipes; the sync returns the number of
+	// recipes inserted/updated locally
+	count, err := a.syncService.SyncWithCount(acc.ID, sourceID)
 	if err != nil {
-		// Sync succeeded but couldn't get source - still return success
-		c.JSON(http.StatusOK, ImportResponse{Imported: 0})
+		log.WithError(err).Error("Failed to sync and import recipes")
+		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to import recipes: " + err.Error()})
 		return
 	}
 
-	// For now, return a simple success response
-	// In the future, we should track the actual number of imported recipes
+	// Get the account source to return the sync status
+	accountSource, err := a.accountSourceService.GetAccountSource(acc.ID, sourceID)
+	if err != nil || accountSource == nil {
+		// Sync succeeded but couldn't get source - still return the count
+		c.JSON(http.StatusOK, ImportResponse{Imported: count})
+		return
+	}
+
 	c.JSON(http.StatusOK, ImportResponse{
-		Imported: 0, // Would be populated with actual count in full implementation
+		Imported: count,
 		Status:   string(accountSource.SyncStatus),
 	})
 }
@@ -458,15 +466,15 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 		return
 	}
 
-	// Get recipes owned by the account
-	// In a full implementation, we would export these to the source
-	recipes := a.recipes.ListByOwner(acc.ID)
+	// Get recipes owned by the account (export never touches other accounts'
+	// recipes — ListByOwner only)
+	ownedRecipes := a.recipes.ListByOwner(acc.ID)
 
 	// Filter by requested recipe IDs if provided
 	var filteredRecipes []*models.Recipe
 	if len(request.RecipeIDs) > 0 {
 		recipeMap := make(map[models.RecipeID]*models.Recipe)
-		for _, r := range recipes {
+		for _, r := range ownedRecipes {
 			recipeMap[r.ID] = r
 		}
 		for _, id := range request.RecipeIDs {
@@ -475,14 +483,24 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 			}
 		}
 	} else {
-		filteredRecipes = recipes
+		filteredRecipes = ownedRecipes
 	}
 
-	// For now, just return success with count
-	// In a full implementation, we would actually export to the source
+	// Perform the export via the account's connected source
+	exported, err := a.accountSourceService.ExportRecipes(acc.ID, sourceID, filteredRecipes)
+	if err != nil {
+		if strings.Contains(err.Error(), models.NotSupportedError) {
+			c.JSON(http.StatusNotImplemented, server.H{"error": "export is not supported by this source: " + err.Error()})
+			return
+		}
+		log.WithError(err).Error("Failed to export recipes")
+		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to export recipes"})
+		return
+	}
+
 	c.JSON(http.StatusOK, ExportResponse{
-		Exported: len(filteredRecipes),
-		Message:  "Export would be performed to the connected source",
+		Exported: exported,
+		Message:  "Exported recipes to the connected source",
 	})
 }
 

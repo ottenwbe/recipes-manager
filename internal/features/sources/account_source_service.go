@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ottenwbe/recipes-manager/internal/server/auth"
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
@@ -36,6 +37,15 @@ type AccountSourceService interface {
 	// minimal scope for per-account source connections (e.g. drive.file for
 	// Google Drive) — data minimization for per-account OAuth flows.
 	OAuthLoginConfigForAccount() (*oauth2.Config, error)
+
+	// ExportRecipes exports the given recipes to the account's connected source.
+	// Returns the number of exported recipes; read-only sources return
+	// models.NotSupportedError.
+	ExportRecipes(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error)
+
+	// DeleteAllAccountSources removes all source connections of an account and
+	// revokes their provider tokens (used for account deletion, GDPR Art. 17)
+	DeleteAllAccountSources(accountID models.AccID) error
 
 	// CompleteOAuthFlow completes the OAuth flow and stores tokens (encrypted)
 	CompleteOAuthFlow(accountID models.AccID, sourceID string, code string) error
@@ -141,8 +151,33 @@ func (s *DefaultAccountSourceService) DeleteAccountSource(accountID models.AccID
 		return err
 	}
 	// Best effort: revoke the provider token and drop the cached connection
-	if err := s.driveClient.DisconnectAccount(accountID); err != nil {
-		log.WithError(err).Warn("Could not fully disconnect the Drive account source")
+	if s.driveClient != nil {
+		if err := s.driveClient.DisconnectAccount(accountID); err != nil {
+			log.WithError(err).Warn("Could not fully disconnect the Drive account source")
+		}
+	}
+	return nil
+}
+
+// ExportRecipes exports the given recipes to the account's connected source
+func (s *DefaultAccountSourceService) ExportRecipes(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error) {
+	if s.driveClient == nil {
+		return 0, errors.New("no drive client configured")
+	}
+	return s.driveClient.ExportRecipesForAccount(accountID, recipes)
+}
+
+// DeleteAllAccountSources removes all source connections of an account and
+// revokes their provider tokens (account deletion cascade, GDPR Art. 17)
+func (s *DefaultAccountSourceService) DeleteAllAccountSources(accountID models.AccID) error {
+	accountSources, err := s.repository.GetAccountSources(accountID)
+	if err != nil {
+		return err
+	}
+	for _, as := range accountSources {
+		if err := s.DeleteAccountSource(accountID, as.SourceID); err != nil {
+			log.WithError(err).WithField("sourceID", as.SourceID).Warn("Could not delete account source during cascade")
+		}
 	}
 	return nil
 }
@@ -153,29 +188,33 @@ func (s *DefaultAccountSourceService) OAuthLoginConfigForAccount() (*oauth2.Conf
 	return s.driveClient.oAuthLoginConfigForAccount()
 }
 
-// StartOAuthFlow initiates the OAuth flow for a source
-// Uses minimal scope (drive.file for Google Drive) for account-specific connections
+// StartOAuthFlow initiates the OAuth flow for a source.
+// It registers a single-use, TTL-capped, account-bound state in auth.States
+// and returns the authorize URL using the minimal scope (drive.file for
+// Google Drive). The redirect URL is validated against the allowlist to
+// prevent open redirects.
 func (s *DefaultAccountSourceService) StartOAuthFlow(accountID models.AccID, sourceID string, redirectURL string) (string, error) {
-	// Validate return URL to prevent open redirects
 	if redirectURL == "" {
 		return "", errors.New("redirect URL is required")
 	}
+	// Validate the return URL first (open-redirect prevention) — before any
+	// provider interaction
+	if auth.ValidateReturnURL(redirectURL) == "" {
+		return "", errors.New("invalid redirect URL (not on the allowlist)")
+	}
 
-	// For account-specific sources, use the minimal scope (drive.file for Google Drive)
-	// This is different from the global source which uses full Drive scope
-	oAuthConfig, err := s.driveClient.oAuthLoginConfigForAccount()
+	oAuthConfig, err := s.OAuthLoginConfigForAccount()
 	if err != nil {
 		return "", err
 	}
 
-	// Generate state
-	state := uuid.New().String()
+	// Register the state (validated return URL, bound to the account + source)
+	state := auth.States.CreateAccountSourceState(redirectURL, false, accountID, sourceID, models.GoogleDriveSource)
+	if state == nil {
+		return "", errors.New("invalid redirect URL (not on the allowlist)")
+	}
 
-	// For account-specific OAuth, we should use the new state management with account context
-	// But for backward compatibility, we still generate a simple state here
-	// The API layer should use the new auth.States.CreateAccountSourceState() instead
-	authURL := oAuthConfig.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))
-
+	authURL := oAuthConfig.AuthCodeURL(state.StateString, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))
 	return authURL, nil
 }
 

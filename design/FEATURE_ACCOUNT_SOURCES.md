@@ -617,29 +617,29 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 **Note**: Phase 1 focuses exclusively on Google Drive sources. The architecture is designed to support additional source types in future phases.
 
 ### **Phase 1: Data Model & Database (Google Drive Only)**
-- [ ] Add `AccountSource` model to `models/models.go`
-- [ ] Extend `Source` model with `IsGlobal` field
-- [ ] Create `account_sources` collection in MongoDB
-- [ ] Add indexes for `account_sources` collection
-- [ ] Create migration script for existing data
+- [x] Add `AccountSource` model to `models/models.go`
+- [x] Extend `Source` model with `IsGlobal` field
+- [x] Create `account_sources` collection in MongoDB
+- [x] Add indexes for `account_sources` collection
+- [x] Create migration script for existing data (`cmd/migrateaccountsources`, `make migrate-account-sources`)
 
 ### **Phase 2: Service Layer**
-- [ ] Create `account_sources` package with service interface
-- [ ] Implement MongoDB repository for account sources
-- [ ] Modify `sources` package to support account filtering
-- [ ] Create sync service for account-specific sources
+- [x] Service interface + implementation in the existing `sources` package (per the decision above, no separate `account_sources` package): `AccountSourceService` in `account_source_service.go`
+- [x] Implement MongoDB repository for account sources (`account_source_db.go`, `account_sources` collection, compound unique index on `accountId`+`sourceId`)
+- [x] Modify `sources` package to support account filtering (`Sources.ListByAccount` / `...ByAccount` accessors with per-account map)
+- [x] Create sync service for account-specific sources (`sync_service.go`: overlap guard, 1/h rate limit, disabled-source check, owner-safe upsert)
 
 ### **Phase 3: API Layer**
-- [ ] Add new endpoints for account sources management
-- [ ] Modify existing source endpoints to support account context
-- [ ] Add OAuth handlers for account-specific sources
-- [ ] Add middleware for account-source authorization
+- [x] Add new endpoints for account sources management (`/api/v1/accounts/me/sources...` in `account_source_api.go`)
+- [ ] Modify existing source endpoints to support account context (global `/api/v1/sources` left as-is for backward compatibility; account context via the new endpoints)
+- [x] Add OAuth handlers for account-specific sources (`.../connect`, `.../oauth`)
+- [x] Add middleware for account-source authorization (`AccountSourceMiddleware`, wired onto every `:sourceId` route)
 
 ### **Phase 4: OAuth Flow**
-- [ ] Extend state management to support account context
-- [ ] Modify OAuth callback handlers
-- [ ] Store OAuth tokens per account-source
-- [ ] Add token refresh logic
+- [x] Extend state management to support account context (`auth.States.CreateAccountSourceState`, single-use, TTL, account+source bound)
+- [x] Modify OAuth callback handlers (account and source ID verified against the state)
+- [x] Store OAuth tokens per account-source — encrypted at rest (AES-256-GCM, `token_store.go`, per-account token files; note: file-based rather than `AccountSource.Config` in Mongo, because the Drive client is file-oriented; `Config` stays `json:"-"`)
+- [x] Add token refresh logic (`DriveClient.RefreshForAccount`, called before every sync)
 
 ### **Phase 5: Frontend Integration** (recipes-manager-ui)
 - [ ] Add source management UI
@@ -650,15 +650,15 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 - [ ] Modify import/export UI to use account sources
 
 ### **Phase 6: Testing**
-- [ ] Unit tests for account source service
-- [ ] Integration tests for account-specific OAuth
+- [x] Unit tests for account source service (`account_source_service_test.go`), sync service (`sync_service_test.go`), middleware (`account_source_middleware_test.go`) and API (`account_source_api_test.go`)
+- [ ] Integration tests for account-specific OAuth (requires a real Google client secret)
 - [ ] End-to-end tests for sync operations
-- [ ] Test with multiple accounts
+- [x] Test with multiple accounts (repository + service specs cover cross-account isolation)
 
 ### **Phase 7: Documentation**
-- [ ] Update API documentation
+- [x] Update API documentation (Swagger annotations + regenerated `docs/`, README endpoint tables)
 - [ ] Update user documentation
-- [ ] Add migration guide
+- [x] Add migration guide (`make migrate-account-sources`)
 
 ---
 
@@ -802,29 +802,33 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
    - Recommendation: Not in v1, but good enhancement
 
 4. **What's the default sync frequency?**
-   - Recommendation: Configurable, default to manual sync only
+   - **Resolved**: manual sync only by default (`POST .../sync`), with a per-account-source rate limit of 1/hour and an overlap guard. No background scheduler in phase 1.
 
 5. **Should we support incremental sync?**
    - Recommendation: Yes, for efficiency
+   - **Status**: not yet — sync is a full upsert (insert, or owner-scoped update on ID collision)
 
 6. **How do we handle rate limits from external sources?**
    - Recommendation: Implement retry logic with exponential backoff
+
+7. **Export to Google Drive?** (added during implementation)
+   - **Resolved**: the Drive source is read-only by design (`driveRecipes.Insert/Remove` return `NotSupportedError`), so `POST .../recipes` (export) returns **501 Not Implemented** with a clear message instead of pretending success. Export is implemented behind `SourceClient.ExportRecipesForAccount` and will work for future writable source types.
 
 ---
 
 ## **✅ Acceptance Criteria**
 
-- [ ] Users can connect sources to their accounts
-- [ ] Users can disconnect sources from their accounts
-- [ ] Users can see their connected sources
-- [ ] OAuth flow works correctly for account-specific sources
-- [ ] Import from account sources works
-- [ ] Export to account sources works
-- [ ] Sync operations work correctly
-- [ ] Users cannot access other users' sources
-- [ ] Existing global sources continue to work
-- [ ] All tests pass
-- [ ] Documentation is updated
+- [x] Users can connect sources to their accounts
+- [x] Users can disconnect sources from their accounts (provider token revoked)
+- [x] Users can see their connected sources
+- [x] OAuth flow works correctly for account-specific sources (account-bound single-use state, minimal `drive.file` scope, allowlisted return URL)
+- [x] Import from account sources works (owner assigned, real count returned, owner-safe upsert)
+- [~] Export to account sources: API ready, returns 501 for read-only Drive (see open question 7)
+- [x] Sync operations work correctly (manual trigger, overlap guard, rate limit, status tracking)
+- [x] Users cannot access other users' sources (middleware + account-scoped lookups, 403 on mismatch)
+- [x] Existing global sources continue to work
+- [x] All tests pass
+- [x] Documentation is updated
 
 ---
 

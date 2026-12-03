@@ -5,9 +5,11 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 )
@@ -18,7 +20,15 @@ const (
 	// MaxStates caps the number of cached states to prevent unbounded memory
 	// growth via unauthenticated calls to the login endpoint
 	MaxStates = 10000
+	// ReturnURLAllowlistCfg is the config key for the comma-separated list of
+	// additional allowed OAuth return URLs (env: RECIPES_MANAGER_OAUTH_RETURNURLALLOWLIST).
+	// Exact-match allowlist entries prevent open redirects.
+	ReturnURLAllowlistCfg = "oauth.returnURLAllowlist"
 )
+
+func init() {
+	config.Config.SetDefault(ReturnURLAllowlistCfg, "")
+}
 
 // State stored when getting Token for OAuth flows
 type State struct {
@@ -238,15 +248,22 @@ func ValidateReturnURL(returnURL string) string {
 	return ""
 }
 
-// GetAllowedReturnURLs returns the configured allowlist of return URLs
-// This can be extended to read from configuration
+// GetAllowedReturnURLs returns the allowlist of return URLs: the built-in
+// development defaults plus any entries configured via oauth.returnURLAllowlist
+// (comma-separated, e.g. the production UI origin).
 func GetAllowedReturnURLs() []string {
-	// Default allowlist - can be configured via environment variables or config files
-	// For security, this should be explicitly configured in production
-	return []string{
+	urls := []string{
 		"http://localhost:8080/#!/src",
 		"http://localhost:3000/settings/sources",
 		"https://localhost:8080/#!/src",
 		"https://localhost:3000/settings/sources",
 	}
+	if cfg := strings.TrimSpace(config.Config.GetString(ReturnURLAllowlistCfg)); cfg != "" {
+		for _, u := range strings.Split(cfg, ",") {
+			if trimmed := strings.TrimSpace(u); trimmed != "" {
+				urls = append(urls, trimmed)
+			}
+		}
+	}
+	return urls
 }

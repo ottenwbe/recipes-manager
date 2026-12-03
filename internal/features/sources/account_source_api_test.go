@@ -126,13 +126,13 @@ var _ = Describe("Account Source API", func() {
 			Expect(rec.Code).To(Equal(http.StatusUnauthorized))
 		})
 
-		It("should return 404 when the source is unknown to the account", func() {
+		It("should return 403 when the source is unknown to the account (IDOR guard)", func() {
 			mockService.GetAccountSourceFunc = func(accountID models.AccID, sourceID string) (*models.AccountSource, error) {
 				return nil, nil
 			}
 
 			rec := doRequest(newAPIHandler(withAccount(acc)), http.MethodGet, "/api/v1/accounts/me/sources/nonexistent", nil)
-			Expect(rec.Code).To(Equal(http.StatusNotFound))
+			Expect(rec.Code).To(Equal(http.StatusForbidden))
 		})
 	})
 
@@ -143,6 +143,9 @@ var _ = Describe("Account Source API", func() {
 		})
 
 		It("should delete the account source", func() {
+			mockService.GetAccountSourceFunc = func(accountID models.AccID, sourceID string) (*models.AccountSource, error) {
+				return &models.AccountSource{SourceID: sourceID, AccountID: accountID}, nil
+			}
 			mockService.DeleteAccountSourceFunc = func(accountID models.AccID, sourceID string) error {
 				return nil
 			}
@@ -179,15 +182,17 @@ func doRequest(handler http.Handler, method, path string, body []byte) *httptest
 
 // Mock types for testing
 type MockAccountSourceService struct {
-	GetAccountSourcesFunc   func(accountID models.AccID) ([]*models.AccountSource, error)
-	GetAccountSourceFunc    func(accountID models.AccID, sourceID string) (*models.AccountSource, error)
-	CreateAccountSourceFunc func(accountID models.AccID, sourceType models.SourceType, name string) (*models.AccountSource, error)
-	UpdateAccountSourceFunc func(accountID models.AccID, sourceID string, updates map[string]interface{}) (*models.AccountSource, error)
-	DeleteAccountSourceFunc func(accountID models.AccID, sourceID string) error
-	StartOAuthFlowFunc      func(accountID models.AccID, sourceID string, redirectURL string) (string, error)
-	CompleteOAuthFlowFunc   func(accountID models.AccID, sourceID string, code string) error
-	GetSyncStatusFunc       func(accountID models.AccID, sourceID string) (models.SourceSyncStatus, error)
-	TriggerSyncFunc         func(accountID models.AccID, sourceID string) error
+	GetAccountSourcesFunc       func(accountID models.AccID) ([]*models.AccountSource, error)
+	GetAccountSourceFunc        func(accountID models.AccID, sourceID string) (*models.AccountSource, error)
+	CreateAccountSourceFunc     func(accountID models.AccID, sourceType models.SourceType, name string) (*models.AccountSource, error)
+	UpdateAccountSourceFunc     func(accountID models.AccID, sourceID string, updates map[string]interface{}) (*models.AccountSource, error)
+	DeleteAccountSourceFunc     func(accountID models.AccID, sourceID string) error
+	StartOAuthFlowFunc          func(accountID models.AccID, sourceID string, redirectURL string) (string, error)
+	CompleteOAuthFlowFunc       func(accountID models.AccID, sourceID string, code string) error
+	GetSyncStatusFunc           func(accountID models.AccID, sourceID string) (models.SourceSyncStatus, error)
+	TriggerSyncFunc             func(accountID models.AccID, sourceID string) error
+	ExportRecipesFunc           func(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error)
+	DeleteAllAccountSourcesFunc func(accountID models.AccID) error
 }
 
 func NewMockAccountSourceService() *MockAccountSourceService {
@@ -217,6 +222,12 @@ func NewMockAccountSourceService() *MockAccountSourceService {
 			return models.SyncStatusUnknown, nil
 		},
 		TriggerSyncFunc: func(accountID models.AccID, sourceID string) error {
+			return nil
+		},
+		ExportRecipesFunc: func(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error) {
+			return len(recipes), nil
+		},
+		DeleteAllAccountSourcesFunc: func(accountID models.AccID) error {
 			return nil
 		},
 	}
@@ -258,8 +269,17 @@ func (m *MockAccountSourceService) TriggerSync(accountID models.AccID, sourceID 
 	return m.TriggerSyncFunc(accountID, sourceID)
 }
 
+func (m *MockAccountSourceService) ExportRecipes(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error) {
+	return m.ExportRecipesFunc(accountID, sourceID, recipes)
+}
+
+func (m *MockAccountSourceService) DeleteAllAccountSources(accountID models.AccID) error {
+	return m.DeleteAllAccountSourcesFunc(accountID)
+}
+
 type MockSyncService struct {
 	SyncAccountSourceFunc func(accountID models.AccID, sourceID string) error
+	SyncWithCountFunc     func(accountID models.AccID, sourceID string) (int, error)
 }
 
 func NewMockSyncService() *MockSyncService {
@@ -267,11 +287,18 @@ func NewMockSyncService() *MockSyncService {
 		SyncAccountSourceFunc: func(accountID models.AccID, sourceID string) error {
 			return nil
 		},
+		SyncWithCountFunc: func(accountID models.AccID, sourceID string) (int, error) {
+			return 0, nil
+		},
 	}
 }
 
 func (m *MockSyncService) SyncAccountSource(accountID models.AccID, sourceID string) error {
 	return m.SyncAccountSourceFunc(accountID, sourceID)
+}
+
+func (m *MockSyncService) SyncWithCount(accountID models.AccID, sourceID string) (int, error) {
+	return m.SyncWithCountFunc(accountID, sourceID)
 }
 
 func (m *MockAccountSourceService) OAuthLoginConfigForAccount() (*oauth2.Config, error) {

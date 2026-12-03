@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
+	"github.com/ottenwbe/recipes-manager/internal/server"
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 )
@@ -54,6 +55,19 @@ func AccountSourceMiddleware(accountSourceService AccountSourceService) gin.Hand
 
 		// Continue to the next handler
 		c.Next()
+	}
+}
+
+// chainMiddleware composes a gin middleware with an API handler so the
+// ownership middleware can guard routes registered via server.Routes
+// (which only accept plain handler funcs). If the middleware aborts the
+// request, the handler is not called.
+func chainMiddleware(mw gin.HandlerFunc, next func(c *server.APICallContext)) func(c *server.APICallContext) {
+	return func(c *server.APICallContext) {
+		mw(c)
+		if !c.IsAborted() {
+			next(c)
+		}
 	}
 }
 

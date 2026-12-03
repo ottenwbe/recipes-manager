@@ -36,6 +36,13 @@ type SourceClient interface {
 	RecipesForAccount(accountID models.AccID) recipes.Recipes
 	OAuthLoginConfig() (*oauth2.Config, error)
 	DisconnectAccount(accountID models.AccID) error
+	// RefreshForAccount refreshes the account's OAuth token if expired
+	// (best effort; returns an error if the account has no connection)
+	RefreshForAccount(accountID models.AccID) error
+	// ExportRecipesForAccount exports the given recipes to the account's
+	// source. Sources that are read-only (e.g. Google Drive) return
+	// models.NotSupportedError. Returns the number of exported recipes.
+	ExportRecipesForAccount(accountID models.AccID, recipes []*models.Recipe) (int, error)
 }
 
 // SourceDescription describes the sourceClient in detail

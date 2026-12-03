@@ -329,7 +329,7 @@ Recipes-manager provides a RESTful API organized under the `/api/v1/` base path,
 | POST | `/api/v1/accounts/me/sources/:sourceId/sync` | Trigger manual sync for a source | Required |
 | GET | `/api/v1/accounts/me/sources/:sourceId/status` | Get sync status of a source | Required |
 | PATCH | `/api/v1/accounts/me/sources/:sourceId/recipes` | Import recipes from account source | Required |
-| POST | `/api/v1/accounts/me/sources/:sourceId/recipes` | Export recipes to account source | Required |
+| POST | `/api/v1/accounts/me/sources/:sourceId/recipes` | Export recipes to account source (501 for read-only sources such as Drive) | Required |
 | GET | `/api/v1/accounts/me/sources/:sourceId/connect` | Initiate OAuth flow for an account-specific source | Required |
 | GET | `/api/v1/accounts/me/sources/:sourceId/oauth` | OAuth callback for an account-specific source | Required |
 

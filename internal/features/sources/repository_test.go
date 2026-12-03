@@ -207,3 +207,11 @@ func (testSource) RecipesForAccount(accountID models.AccID) recipes.Recipes {
 func (testSource) DisconnectAccount(accountID models.AccID) error {
 	panic("implement me")
 }
+
+func (testSource) RefreshForAccount(accountID models.AccID) error {
+	panic("implement me")
+}
+
+func (testSource) ExportRecipesForAccount(accountID models.AccID, recipes []*models.Recipe) (int, error) {
+	panic("implement me")
+}
