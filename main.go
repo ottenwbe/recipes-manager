@@ -71,9 +71,11 @@ func run() error {
 // wildcard CORS while cookie-based auth is in use).
 func warnOnInsecureConfig() {
 	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
-		log.Warn("SECURITY WARNING: keycloak authentication is DISABLED — all write operations " +
-			"(create/update/delete recipes) are unauthenticated and recipe ownership is not enforced. " +
-			"Do not run like this in production!")
+		if config.Config.GetBool(auth.AllowUnauthenticatedWritesCfg) {
+			log.Warn("SECURITY WARNING: authentication is disabled and unauthenticated recipe writes are explicitly enabled")
+		} else {
+			log.Warn("Keycloak authentication is disabled; recipe write operations will reject unauthenticated requests")
+		}
 	}
 	if config.Config.GetString(server.CorsOriginCfg) == "*" {
 		log.Warn("SECURITY WARNING: CORS origin is wildcard '*' — cross-origin requests are allowed " +
@@ -124,6 +126,9 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 	// Create DriveClient for account-specific operations (only when Drive is enabled)
 	var driveClient *sources.DriveClient
 	if sources.IsDriveEnabled() {
+		if err := sources.ValidateTokenEncryptionKey(); err != nil {
+			return nil, err
+		}
 		driveClient = sources.OpenNewGoogleDriveConnection()
 	} else {
 		log.Info("Google Drive integration disabled (drive.enabled=false) — account sources unavailable")

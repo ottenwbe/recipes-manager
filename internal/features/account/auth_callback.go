@@ -49,8 +49,19 @@ func findAccountFromClaims(c *gin.Context, repo AccountRepository, claims map[st
 	if !ok || len(email) == 0 {
 		return nil, errors.New("email claim missing in id token")
 	}
-
-	acc, err := repo.FindAccount(email)
+	emailVerified, ok := claims["email_verified"].(bool)
+	if !ok || !emailVerified {
+		return nil, errors.New("email claim is not verified")
+	}
+	issuer, ok := claims["iss"].(string)
+	if !ok || issuer == "" {
+		return nil, errors.New("OIDC issuer claim missing in id token")
+	}
+	subject, ok := claims["sub"].(string)
+	if !ok || subject == "" {
+		return nil, errors.New("OIDC subject claim missing in id token")
+	}
+	acc, err := repo.FindAccountByIdentity(issuer, subject)
 	if err != nil {
 		return nil, errors.New("account not found")
 	}

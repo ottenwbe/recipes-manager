@@ -30,8 +30,8 @@ func init() {
 // without a configured encryption key
 var errNoEncryptionKey = errors.New("drive.tokenEncryptionKey is not configured")
 
-// encryptionKey derives a 32-byte AES key from the configured passphrase.
-// Returns nil if no key is configured (plaintext fallback for local dev).
+// encryptionKey derives a 32-byte AES key from the configured secret.
+// Returns nil if no key is configured.
 func encryptionKey() []byte {
 	passphrase := config.Config.GetString(TokenEncryptionKeyCfg)
 	if passphrase == "" {
@@ -41,9 +41,16 @@ func encryptionKey() []byte {
 	return key[:]
 }
 
+// ValidateTokenEncryptionKey requires encryption to be configured before
+// enabling account-specific token storage.
+func ValidateTokenEncryptionKey() error {
+	if encryptionKey() == nil {
+		return errNoEncryptionKey
+	}
+	return nil
+}
+
 // encryptToken serializes and encrypts the token (AES-256-GCM).
-// If no encryption key is configured, the plaintext JSON is returned
-// (local dev only — a warning is expected to be logged by the caller).
 func encryptToken(token *oauth2.Token) ([]byte, error) {
 	plain, err := json.Marshal(token) // #nosec G117 -- the token is encrypted (AES-GCM) immediately below; never stored/logged in plaintext
 	if err != nil {
@@ -51,7 +58,7 @@ func encryptToken(token *oauth2.Token) ([]byte, error) {
 	}
 	key := encryptionKey()
 	if key == nil {
-		return plain, nil
+		return nil, errNoEncryptionKey
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -74,11 +81,7 @@ func encryptToken(token *oauth2.Token) ([]byte, error) {
 func decryptToken(data []byte) (*oauth2.Token, error) {
 	key := encryptionKey()
 	if key == nil {
-		tok := &oauth2.Token{}
-		if err := json.Unmarshal(data, tok); err != nil {
-			return nil, err
-		}
-		return tok, nil
+		return nil, errNoEncryptionKey
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -109,7 +112,10 @@ func saveEncryptedTokenFile(file string, token *oauth2.Token) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(file, data, 0600)
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		return err
+	}
+	return os.Chmod(file, 0600)
 }
 
 // readTokenFile reads and decrypts (if a key is configured) a token file
@@ -118,5 +124,20 @@ func readTokenFile(file string) (*oauth2.Token, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decryptToken(data)
+	token, err := decryptToken(data)
+	if err == nil {
+		return token, nil
+	}
+	if encryptionKey() == nil {
+		return nil, errNoEncryptionKey
+	}
+
+	legacyToken := &oauth2.Token{}
+	if json.Unmarshal(data, legacyToken) != nil || legacyToken.AccessToken == "" {
+		return nil, err
+	}
+	if err := saveEncryptedTokenFile(file, legacyToken); err != nil {
+		return nil, err
+	}
+	return legacyToken, nil
 }

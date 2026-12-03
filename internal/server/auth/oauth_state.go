@@ -4,7 +4,9 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +19,8 @@ import (
 const (
 	// StateTTL is how long an OAuth state stays valid (10 minutes)
 	StateTTL = 10 * time.Minute
+	// OAuthStateCookiePrefix prefixes the short-lived browser-binding cookie name.
+	OAuthStateCookiePrefix = "oauth_state_"
 	// MaxStates caps the number of cached states to prevent unbounded memory
 	// growth via unauthenticated calls to the login endpoint
 	MaxStates = 10000
@@ -47,6 +51,8 @@ type State struct {
 	SourceID string
 	// SourceType is the type of source (e.g., google-drive, dropbox)
 	SourceType models.SourceType
+	// PKCEVerifier binds the authorization code exchange to the initiating login request.
+	PKCEVerifier string
 }
 
 // expired reports whether the state is older than StateTTL
@@ -106,16 +112,14 @@ func (sm *StateMap) FindAndDelete(key string) *State {
 func (sm *StateMap) CreateState(url string, signup bool) *State {
 	var stateSeed [16]byte
 	if _, err := rand.Read(stateSeed[:]); err != nil {
-		log.WithError(err).Error("Could not create oauth state")
+		log.WithError(err).Error("Could not create OAuth state")
+		return nil
 	}
 	stateString := hex.EncodeToString(stateSeed[:])
 
 	state := newState(url, signup, stateString)
 
-	// Log state creation without sensitive information
 	log.WithFields(log.Fields{
-		"state":  stateString,
-		"url":    url,
 		"signup": signup,
 	}).Debug("OAuth state created")
 
@@ -134,7 +138,8 @@ func (sm *StateMap) CreateState(url string, signup bool) *State {
 func (sm *StateMap) CreateAccountSourceState(url string, signup bool, accountID models.AccID, sourceID string, sourceType models.SourceType) *State {
 	var stateSeed [16]byte
 	if _, err := rand.Read(stateSeed[:]); err != nil {
-		log.WithError(err).Error("Could not create oauth state")
+		log.WithError(err).Error("Could not create OAuth state")
+		return nil
 	}
 	stateString := hex.EncodeToString(stateSeed[:])
 
@@ -168,6 +173,64 @@ func (sm *StateMap) CreateAccountSourceState(url string, signup bool, accountID 
 	}
 	sm.m[stateString] = state
 	return state
+}
+
+// SetOAuthStateCookie binds a login flow to the browser that initiated it.
+// The state-specific name allows several login tabs to remain independent.
+func SetOAuthStateCookie(w http.ResponseWriter, state string) bool {
+	name, ok := oauthStateCookieName(state)
+	if !ok {
+		return false
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    state,
+		MaxAge:   int(StateTTL.Seconds()),
+		Path:     "/api/v1/oauth",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	return true
+}
+
+// HasOAuthStateCookie verifies that the OAuth callback returns to the browser
+// that initiated the flow.
+func HasOAuthStateCookie(r *http.Request, state string) bool {
+	name, ok := oauthStateCookieName(state)
+	if !ok {
+		return false
+	}
+	cookie, err := r.Cookie(name)
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(state)) == 1
+}
+
+// ClearOAuthStateCookie expires the browser-binding cookie after callback.
+func ClearOAuthStateCookie(w http.ResponseWriter, state string) {
+	name, ok := oauthStateCookieName(state)
+	if !ok {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    "",
+		MaxAge:   -1,
+		Path:     "/api/v1/oauth",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func oauthStateCookieName(state string) (string, bool) {
+	decoded, err := hex.DecodeString(state)
+	if err != nil || len(decoded) != 16 {
+		return "", false
+	}
+	return OAuthStateCookiePrefix + state, true
 }
 
 // purgeExpiredLocked removes all expired states; caller must hold the lock

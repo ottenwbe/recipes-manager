@@ -53,11 +53,17 @@ func newAuthMiddleware(onAuthenticated func(c *gin.Context, claims map[string]in
 	if err != nil {
 		log.WithError(err).Fatalf("Failed to prepare Keycloak API: %v", err)
 	}
+	onAuthenticatedWithIssuer := func(c *gin.Context, claims map[string]interface{}) error {
+		if issuer, ok := claims["iss"].(string); !ok || issuer == "" {
+			claims["iss"] = config.Config.GetString(auth.KeycloakAddressCfg)
+		}
+		return onAuthenticated(c, claims)
+	}
 	return auth.NewOAuthMiddleware(
 		provider,
 		keyCloakConfig,
 		exemptPathPrefixes,
 		exemptGETPathPrefixes,
-		onAuthenticated,
+		onAuthenticatedWithIssuer,
 	)
 }

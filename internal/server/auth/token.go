@@ -28,7 +28,10 @@ func NewToken(token string) *Token {
 
 // IDTokenClaim represents the relevant claims
 type IDTokenClaim struct {
-	Email string `json:"email"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Issuer        string `json:"iss"`
+	Subject       string `json:"sub"`
 }
 
 // GetTokenFromCookie returns the token or an error

@@ -11,8 +11,12 @@ import (
 type AccountRepository interface {
 	// FindAccount finds an account by email address
 	FindAccount(email string) (*models.Account, error)
+	// FindAccountByIdentity finds an account by its trusted OIDC issuer and subject.
+	FindAccountByIdentity(issuer, subject string) (*models.Account, error)
 	// NewAccount creates a new account with the given email and type
 	NewAccount(email string, accountType models.Type) (*models.Account, error)
+	// NewAccountWithIdentity creates an account bound to an OIDC issuer and subject.
+	NewAccountWithIdentity(email, issuer, subject string, accountType models.Type) (*models.Account, error)
 	// DeleteAccountByID deletes an account by its ID
 	DeleteAccountByID(id models.AccID) error
 	// DeleteAccountByName deletes an account by email address

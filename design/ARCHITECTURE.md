@@ -153,12 +153,17 @@ Recipes Manager is a backend service for managing recipes with support for:
 #### Account (`models/models.go`)
 ```go
 type Account struct {
-    ID       AccID     `json:"id" bson:"id"`
-    Email    string    `json:"email" bson:"email"`
-    Name     string    `json:"name" bson:"name"`
-    CreatedAt time.Time `json:"createdAt" bson:"createdAt"`
+  ID          AccID  `json:"id" bson:"id"`
+  Name        string `json:"name" bson:"name"` // Verified email used as profile/display data
+  Type        Type   `json:"type" bson:"type"`
+  OIDCIssuer  string `json:"-" bson:"oidcIssuer,omitempty"`
+  OIDCSubject string `json:"-" bson:"oidcSubject,omitempty"`
 }
 ```
+
+OIDC accounts are identified by the compound `(OIDCIssuer, OIDCSubject)` pair;
+email is not an authentication key. A partial unique index applies only to
+records with both OIDC fields, allowing non-OIDC system accounts to omit them.
 
 #### Recipe (`models/models.go`)
 ```go
@@ -477,7 +482,10 @@ if err != nil || accountSource == nil {
 1. **Model**: `Recipe.Owner` field (type `AccID`)
 2. **Database**: Index on `owner` field (sparse, non-unique)
 3. **API**: Owner verification in PUT/DELETE handlers
-4. **Migration**: `cmd/migrateowners/` assigns system account to legacy recipes
+
+**Data contract**: This deployment supports clean installs only. Recipe creation
+assigns an owner; any future seed/import process must also set `owner` explicitly.
+No legacy recipe backfill command is provided.
 
 **Flow**:
 ```

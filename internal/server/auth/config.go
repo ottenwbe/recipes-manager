@@ -35,10 +35,13 @@ const (
 	KeyCloakHostCfg = "keycloak.host"
 	// KeycloakEnabledCfg key for configuration
 	KeycloakEnabledCfg = "keycloak.enabled"
+	// AllowUnauthenticatedWritesCfg explicitly enables recipe writes without authentication.
+	AllowUnauthenticatedWritesCfg = "security.allowUnauthenticatedWrites"
 )
 
 func init() {
 	config.Config.SetDefault(KeycloakEnabledCfg, false)
+	config.Config.SetDefault(AllowUnauthenticatedWritesCfg, false)
 	config.Config.SetDefault(KeycloakAddressCfg, "http://localhost:8081/auth/realms/recipes")
 	config.Config.SetDefault(KeyCloakHostCfg, "localhost")
 }

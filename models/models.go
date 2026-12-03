@@ -185,9 +185,11 @@ func (a *AccID) UnmarshalJSON(data []byte) error {
 
 // Account document that can be stored in the database
 type Account struct {
-	Name string `json:"name"`
-	ID   AccID  `json:"id"`
-	Type Type   `json:"type"`
+	Name        string `json:"name" bson:"name"`
+	ID          AccID  `json:"id" bson:"id"`
+	Type        Type   `json:"type" bson:"type"`
+	OIDCIssuer  string `json:"-" bson:"oidcIssuer,omitempty"`
+	OIDCSubject string `json:"-" bson:"oidcSubject,omitempty"`
 }
 
 // NewAccount is created with a specific name (eMail ID) and type (e.g., KEYCLOAK)
@@ -197,6 +199,14 @@ func NewAccount(name string, accountType Type) *Account {
 		ID:   AccID(uuid.New()),
 		Type: accountType,
 	}
+}
+
+// NewOIDCAccount creates an account bound to a verified OIDC issuer and subject.
+func NewOIDCAccount(name, issuer, subject string, accountType Type) *Account {
+	account := NewAccount(name, accountType)
+	account.OIDCIssuer = issuer
+	account.OIDCSubject = subject
+	return account
 }
 
 // SourceType identifies the type of external source

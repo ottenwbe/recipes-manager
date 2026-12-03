@@ -19,6 +19,7 @@ This feature introduces **ownership** for recipes, ensuring that every recipe is
 - Fine-grained permissions (e.g., shared editing, collaborative recipes)
 - Recipe sharing features
 - Anonymous recipe creation
+- Backfilling owner data in pre-ownership databases
 
 ---
 
@@ -62,7 +63,7 @@ type Recipe struct {
 **Considerations:**
 - Use `AccID` type from `models` package for consistency
 - Note: recipe queries in MongoDB use the custom `"id"` field, **not** `_id` (see below)
-- Ensure backward compatibility (existing recipes need migration — see `make migrate-owners`)
+- Clean-install contract: every recipe created or imported by the application must include an owner
 
 #### Recipe Filter (`models/models.go`)
 
@@ -97,23 +98,12 @@ The owner filter is combined with **AND** (not OR) in `RecipeToBsonM`
   }
   ```
 
-#### Data Migration
+#### Clean-Install Contract
 
-For existing recipes without an owner:
-1. Identify recipes with empty/null owner
-2. Assign to a system account (`system@recipes-manager`), which is created in the
-   accounts collection automatically if missing
-
-**Migration command:** *(as built: `cmd/migrateowners`, run via `make migrate-owners`)*
-```go
-// cmd/migrateowners/main.go
-filter := bson.M{"$or": []bson.M{
-    {"owner": bson.M{"$exists": false}},
-    {"owner": nil},
-}}
-update := bson.M{"$set": bson.M{"owner": systemAccount.ID}}
-_, err := collection.UpdateMany(ctx, filter, update)
-```
+This service targets clean database installs and does not backfill recipes from
+pre-ownership databases. The create API assigns the authenticated account as
+owner. Any future seed or import path must set `owner` explicitly before storing
+the recipe.
 
 ---
 
@@ -336,9 +326,9 @@ Prefix-only matching would have opened writes too, hence the method-aware check
 
 #### Keycloak disabled (dev mode) *(as built)*
 
-When `keycloak.enabled=false`, the middleware passes all requests through and no account is
-set. `currentAccount` then returns a zero account, so writes are allowed and recipes get the
-zero `AccID` as owner. Ownership is therefore only enforced when Keycloak is enabled.
+When `keycloak.enabled=false`, the middleware passes requests through, but recipe writes are
+rejected unless `security.allowUnauthenticatedWrites=true` is explicitly set for isolated
+development. Such development writes receive the zero `AccID` as owner.
 
 #### Infrastructure endpoints
 
@@ -353,7 +343,7 @@ balancers) and under `/api/v1/`; both are exempt from authentication.
 - [x] Add `Owner` field to `Recipe` struct (`models/models.go`)
 - [x] Update MongoDB schema (add owner field)
 - [x] Create index on owner field (sparse, non-unique, in `createDefaultRecipeIndex`)
-- [x] Implement data migration for existing recipes (`make migrate-owners`)
+- [x] Document the clean-install ownership contract; imports must supply an owner
 
 ### Phase 2: Service Layer Changes
 - [x] Add `ListByOwner` method to `Recipes` interface (+ `MongoRecipeDB` and `driveRecipes`)
@@ -516,7 +506,7 @@ if recipe.Owner != currentUser.ID {
 - [ ] Everyone can view all recipes
 - [ ] Users can list their own recipes
 - [ ] All tests pass
-- [ ] Database migration succeeds
+- [ ] Fresh installs assign owners to recipes created through the API
 - [ ] Documentation is updated
 
 ---
@@ -528,7 +518,6 @@ if recipe.Owner != currentUser.ID {
 - [Account Repository](internal/features/account/repository.go)
 - [Auth Callbacks](internal/features/account/auth_callback.go)
 - [Recipe Model](models/models.go)
-- [Migration command](../cmd/migrateowners/main.go)
 
 ---
 
@@ -541,7 +530,7 @@ Deviations from the original sketches in this document:
 3. MongoDB queries use the custom `"id"` field (not `_id`); the `Recipe` struct has no bson tags, so no tag was added for `owner` either.
 4. The gin context key is the named constant `account.AccountContextKey`, not a string literal.
 5. Public read access required a **method-aware** exemption in the OAuth middleware (`exemptGETPathPrefixes`, GET only) — a plain prefix exemption for `/api/v1/recipes` would also have exempted POST/PUT/DELETE.
-6. When `keycloak.enabled=false`, writes are allowed without an account and get the zero `AccID` as owner (dev mode); ownership is enforced only when Keycloak is enabled.
-7. Migration lives in `cmd/migrateowners` (`make migrate-owners`) and creates the `system@recipes-manager` account if missing.
+6. With `keycloak.enabled=false`, recipe writes require `security.allowUnauthenticatedWrites=true`; development writes get the zero `AccID` as owner.
+7. Clean installs are the supported ownership baseline; any seed/import path must provide an owner.
 8. Tests are Ginkgo v2 specs; API tests use `httptest` and a configurable server address instead of a hardcoded `:8080`.
 9. `/version` and `/health` are served at root level (Kubernetes probes) **and** under `/api/v1/`; both are auth-exempt.

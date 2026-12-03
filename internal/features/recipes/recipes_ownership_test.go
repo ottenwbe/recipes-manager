@@ -167,6 +167,7 @@ var _ = Describe("recipe ownership", func() {
 		BeforeEach(func() {
 			gin.SetMode(gin.TestMode)
 			config.Config.SetDefault(auth.KeycloakEnabledCfg, true)
+			config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, false)
 
 			addr := config.Config.GetString(db.RecipeDBHostCfg)
 			var err error
@@ -181,6 +182,7 @@ var _ = Describe("recipe ownership", func() {
 
 		AfterEach(func() {
 			config.Config.SetDefault(auth.KeycloakEnabledCfg, false)
+			config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, false)
 			_ = coreDB.Close()
 		})
 
@@ -216,8 +218,18 @@ var _ = Describe("recipe ownership", func() {
 			Expect(rec.Code).To(Equal(http.StatusUnauthorized))
 		})
 
-		It("POST works without an account when keycloak is disabled (dev mode)", func() {
+		It("POST rejects unauthenticated writes when keycloak is disabled by default", func() {
 			config.Config.SetDefault(auth.KeycloakEnabledCfg, false)
+			handler := newAPIHandler()
+
+			body, _ := json.Marshal(models.Recipe{Name: "dev-mode"})
+			rec := doRequest(handler, http.MethodPost, "/api/v1/recipes", body)
+			Expect(rec.Code).To(Equal(http.StatusUnauthorized))
+		})
+
+		It("POST permits unauthenticated writes only when explicitly enabled", func() {
+			config.Config.SetDefault(auth.KeycloakEnabledCfg, false)
+			config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, true)
 			handler := newAPIHandler()
 
 			body, _ := json.Marshal(models.Recipe{Name: "dev-mode"})

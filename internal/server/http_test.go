@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+
+	"github.com/ottenwbe/recipes-manager/internal/config"
 )
 
 var _ = Describe("http", func() {
@@ -24,7 +26,7 @@ var _ = Describe("http", func() {
 	Context("creation of the server", func() {
 		It("should set the configured ADDRESS", func() {
 			s := NewServerWithAddress(NewHandler("*"))
-			Expect(s.Address).To(Equal(":8080"))
+			Expect(s.Address).To(Equal(config.Config.GetString(AddressCfg)))
 		})
 	})
 

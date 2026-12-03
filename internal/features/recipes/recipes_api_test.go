@@ -13,6 +13,7 @@ import (
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/db"
+	"github.com/ottenwbe/recipes-manager/internal/server/auth"
 
 	"github.com/ottenwbe/recipes-manager/internal/server"
 	"github.com/ottenwbe/recipes-manager/models"
@@ -53,6 +54,7 @@ var _ = BeforeSuite(func() {
 })
 
 var _ = AfterSuite(func() {
+	config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, false)
 	err := appServer.Close()
 	if err != nil {
 		Fail(err.Error())
@@ -64,6 +66,9 @@ var _ = AfterSuite(func() {
 })
 
 var _ = Describe("recipesAPI", func() {
+	BeforeEach(func() {
+		config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, true)
+	})
 
 	Context("Creating the API V1", func() {
 		It("should get created", func() {

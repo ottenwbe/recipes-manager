@@ -30,7 +30,19 @@ func (r *MockAccountRepository) FindAccount(email string) (*models.Account, erro
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	acc, ok := r.accounts[email]
+	for _, acc := range r.accounts {
+		if acc.Name == email {
+			return acc, nil
+		}
+	}
+	return nil, errors.New("account not found")
+}
+
+func (r *MockAccountRepository) FindAccountByIdentity(issuer, subject string) (*models.Account, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	acc, ok := r.accounts[oidcIdentityKey(issuer, subject)]
 	if !ok {
 		return nil, errors.New("account not found")
 	}
@@ -43,12 +55,28 @@ func (r *MockAccountRepository) NewAccount(email string, accountType models.Type
 	defer r.mu.Unlock()
 
 	// Check if account already exists
-	if _, exists := r.accounts[email]; exists {
+	key := "email:" + email
+	if _, exists := r.accounts[key]; exists {
 		return nil, errors.New("account already exists")
 	}
 
 	acc := models.NewAccount(email, accountType)
-	r.accounts[email] = acc
+	r.accounts[key] = acc
+	return acc, nil
+}
+
+func (r *MockAccountRepository) NewAccountWithIdentity(email, issuer, subject string, accountType models.Type) (*models.Account, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if issuer == "" || subject == "" {
+		return nil, errors.New("OIDC issuer and subject are required")
+	}
+	key := oidcIdentityKey(issuer, subject)
+	if _, exists := r.accounts[key]; exists {
+		return nil, errors.New("account already exists")
+	}
+	acc := models.NewOIDCAccount(email, issuer, subject, accountType)
+	r.accounts[key] = acc
 	return acc, nil
 }
 
@@ -57,9 +85,9 @@ func (r *MockAccountRepository) DeleteAccountByID(id models.AccID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	for email, acc := range r.accounts {
+	for key, acc := range r.accounts {
 		if acc.ID == id {
-			delete(r.accounts, email)
+			delete(r.accounts, key)
 			return nil
 		}
 	}
@@ -71,18 +99,31 @@ func (r *MockAccountRepository) DeleteAccountByName(email string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if _, exists := r.accounts[email]; !exists {
-		return errors.New("account not found")
+	for key, acc := range r.accounts {
+		if acc.Name == email {
+			delete(r.accounts, key)
+			return nil
+		}
 	}
-	delete(r.accounts, email)
-	return nil
+	return errors.New("account not found")
 }
 
 // AddAccount adds an account directly to the repository (for test setup)
 func (r *MockAccountRepository) AddAccount(acc *models.Account) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.accounts[acc.Name] = acc
+	r.accounts[mockAccountKey(acc)] = acc
+}
+
+func mockAccountKey(acc *models.Account) string {
+	if acc.OIDCIssuer != "" && acc.OIDCSubject != "" {
+		return oidcIdentityKey(acc.OIDCIssuer, acc.OIDCSubject)
+	}
+	return "email:" + acc.Name
+}
+
+func oidcIdentityKey(issuer, subject string) string {
+	return "oidc:" + issuer + "\x00" + subject
 }
 
 // Clear removes all accounts from the repository
