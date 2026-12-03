@@ -118,13 +118,28 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 	// Create account repository
 	accountRepo := account.NewMongoAccountRepository(database)
 
+	// Create account source repository
+	accountSourceRepo := sources.NewMongoAccountSourceRepository(database)
+
+	// Create DriveClient for account-specific operations (only when Drive is enabled)
+	var driveClient *sources.DriveClient
+	if sources.IsDriveEnabled() {
+		driveClient = sources.OpenNewGoogleDriveConnection()
+	} else {
+		log.Info("Google Drive integration disabled (drive.enabled=false) — account sources unavailable")
+	}
+
+	// Create services
+	accountSourceService := sources.NewAccountSourceService(accountSourceRepo, driveClient, srcRepository)
+	syncService := sources.NewSyncService(accountSourceRepo, srcRepository, recipesDB)
+
 	corsOrigin := config.Config.GetString(server.CorsOriginCfg)
 	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(accountRepo))
 
 	if err := recipes.AddRecipesAPIToHandler(handler, recipesDB); err != nil {
 		return nil, err
 	}
-	sources.AddSourcesAPIToHandler(handler, srcRepository, recipesDB)
+	sources.AddAccountSourcesAPIToHandler(handler, accountSourceService, syncService, recipesDB)
 	server.AddServerAPIToHandler(handler, func() error { return recipesDB.Ping() })
 	account.AddAuthAPIsToHandler(handler, accountRepo)
 
@@ -136,33 +151,11 @@ func newServer(handler server.Handler) *server.Server {
 }
 
 func newSources() sources.Sources {
-	srcRepository := sources.NewSources()
-
-	if sources.IsDriveEnabled() {
-		source := sources.OpenNewGoogleDriveConnection()
-		cfg, err := source.OAuthLoginConfig()
-		if err != nil {
-			log.WithError(err).Warn("Could not create OAuth Config")
-		} else {
-			err = srcRepository.Add(
-				sources.NewSourceDescription(source.ID(), source.Name(), source.Version(), cfg),
-				source,
-			)
-			warnOnError(err, "Could not add source")
-		}
-	}
-
-	return srcRepository
+	return sources.NewSources()
 }
 
 func logOnError(err error, message string) {
 	if err != nil {
 		log.WithError(err).Error(message)
-	}
-}
-
-func warnOnError(err error, message string) {
-	if err != nil {
-		log.WithError(err).Warn(message)
 	}
 }

@@ -3,27 +3,26 @@
 package sources
 
 import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/url"
+	"os"
+	"sync"
+
 	"github.com/google/uuid"
+	"github.com/ottenwbe/recipes-manager/internal/config"
+	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
+	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 	"google.golang.org/api/drive/v3"
 	"google.golang.org/api/option"
-
-	"context"
-	"crypto/rand"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"math/big"
-	"os"
-	"sync"
-
-	"github.com/ottenwbe/recipes-manager/internal/config"
-	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
-
-	"github.com/ottenwbe/recipes-manager/models"
 )
 
 // driveRecipes is a cache for recipes from Drive
@@ -55,9 +54,10 @@ func cacheDriveRecipesFromFiles(driveService *drive.Service, fileList *drive.Fil
 			recipe, pictures, err := ParseRecipe(htmlFile, models.NewConsistentRecipeID(file.Id))
 			if err != nil {
 				log.WithError(err).Errorf("could not parse recipe")
+			} else if recipe != nil {
+				resultRecipes = append(resultRecipes, recipe)
+				resultPictures = appendPictures(pictures, resultPictures, recipe.ID)
 			}
-			resultRecipes = append(resultRecipes, recipe)
-			resultPictures = appendPictures(pictures, resultPictures, recipe.ID)
 		}
 	}
 	return resultRecipes, resultPictures
@@ -111,7 +111,13 @@ func (r *driveRecipes) Pictures(id models.RecipeID) map[string]*models.RecipePic
 
 func (r *driveRecipes) ensureCache() {
 	r.initializer.Do(func() {
-		r.recipes, r.pictures = cacheDriveRecipesFromFiles(r.driveService, getRecipesList(r.driveService))
+		fileList, err := getRecipesList(r.driveService)
+		if err != nil {
+			log.WithError(err).Error("Could not list recipes from drive")
+			r.recipes, r.pictures = []*models.Recipe{}, map[models.RecipeID]map[string]*models.RecipePicture{}
+			return
+		}
+		r.recipes, r.pictures = cacheDriveRecipesFromFiles(r.driveService, fileList)
 	})
 }
 
@@ -212,10 +218,12 @@ func init() {
 	config.Config.SetDefault(DriveRecipesFolderNameCfg, "Rezepte Test")
 }
 
-// DriveClient is handling the interaction with Drive
+// DriveClient is handling the interaction with Drive.
+// All connections are per-account (the old global connection was removed).
 type DriveClient struct {
-	driveRecipes recipes.Recipes
-	oAuthConfig  *oauth2.Config
+	accountRecipes map[models.AccID]recipes.Recipes
+	accountTokens  map[models.AccID]*oauth2.Token
+	mu             sync.Mutex
 }
 
 // ID of this SourceClient
@@ -239,149 +247,231 @@ func (c *DriveClient) Version() string {
 	return "0.1.0"
 }
 
-// Recipes of this SourceClient
-func (c *DriveClient) Recipes() recipes.Recipes {
-	return c.driveRecipes
-}
-
-// Refresh cleans the internal cache of recipes and refreshes the token from file
-func (c *DriveClient) Refresh() (err error) {
-	c.driveRecipes = nil
-	c.oAuthConfig, err = c.OAuthLoginConfig()
-	if err != nil {
-		return
+// RecipesForAccount returns the recipes for a specific account,
+// or nil if the account has no connected source
+func (c *DriveClient) RecipesForAccount(accountID models.AccID) recipes.Recipes {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if recipes, ok := c.accountRecipes[accountID]; ok {
+		return recipes
 	}
-	tok, tokenErr := c.tokenFromFile()
-	if tokenErr == nil {
-		err = c.configureDriveConnection(tok)
+	return nil
+}
+
+// RefreshForAccount refreshes the account's OAuth token when it is expired or
+// invalid, persists it (encrypted) and updates the cached connection.
+// Returns an error if the account has no connection at all.
+func (c *DriveClient) RefreshForAccount(accountID models.AccID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	tok, ok := c.accountTokens[accountID]
+	if !ok || tok == nil {
+		// Fall back to the persisted (encrypted) token file
+		var err error
+		tok, err = c.tokenFromFileForAccount(accountID)
+		if err != nil {
+			return fmt.Errorf("no connection for account: %w", err)
+		}
 	}
-	return
-}
 
-// OpenNewGoogleDriveConnection with an empty cache of recipes
-func OpenNewGoogleDriveConnection() *DriveClient {
-	c := &DriveClient{}
-	if err := c.Refresh(); err != nil {
-		log.WithError(err).Warn("Could not refresh token on new drive connection")
+	if tok.Valid() {
+		return nil // still valid
 	}
-	return c
-}
 
-// Connected returns true if there is a connection established to Drive
-func (c *DriveClient) Connected() bool {
-	return c.driveRecipes != nil
-}
-
-// ConnectOAuth gets a new initial Token
-func (c *DriveClient) ConnectOAuth(code string) (err error) {
-	tok, err := c.getToken(code)
+	accountConfig, err := c.oAuthLoginConfigForAccount()
 	if err != nil {
 		return err
 	}
-	return c.configureDriveConnection(tok)
+	newTok, err := accountConfig.TokenSource(context.Background(), tok).Token()
+	if err != nil {
+		return fmt.Errorf("could not refresh token for account: %w", err)
+	}
+	if err := c.saveTokenForAccount(accountID, newTok); err != nil {
+		return err
+	}
+	c.accountTokens[accountID] = newTok
+	return c.configureDriveConnectionForAccount(accountConfig, accountID, newTok)
 }
 
-func (c *DriveClient) getToken(code string) (*oauth2.Token, error) {
-	log.Debugf("Fetching token from google ...")
-	tok, err := c.oAuthConfig.Exchange(context.Background(), code)
+// ExportRecipesForAccount is not supported: the Google Drive source is
+// read-only (recipes are imported from Drive documents, never written back),
+// consistent with driveRecipes.Insert/Remove returning models.NotSupportedError.
+func (c *DriveClient) ExportRecipesForAccount(accountID models.AccID, recipes []*models.Recipe) (int, error) {
+	return 0, errors.New(models.NotSupportedError + ": export to Google Drive")
+}
+
+// DisconnectAccount revokes the account's token at Google and removes the
+// connection (memory + token file) for the given account
+func (c *DriveClient) DisconnectAccount(accountID models.AccID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	// Revoke the token at the provider before dropping it locally (best effort)
+	if tok, ok := c.accountTokens[accountID]; ok && tok != nil {
+		if err := revokeOAuthToken(tok); err != nil {
+			log.WithError(err).Warn("Could not revoke Drive token at Google; continuing with local disconnect")
+		}
+	}
+
+	delete(c.accountRecipes, accountID)
+	delete(c.accountTokens, accountID)
+
+	// Remove the token file for this account
+	err := os.Remove(c.tokenFileForAccount(accountID))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	return nil
+}
+
+// OpenNewGoogleDriveConnection creates a DriveClient with empty per-account caches
+func OpenNewGoogleDriveConnection() *DriveClient {
+	return &DriveClient{
+		accountRecipes: make(map[models.AccID]recipes.Recipes),
+		accountTokens:  make(map[models.AccID]*oauth2.Token),
+	}
+}
+
+// ConnectedForAccount returns true if there is a connection established to Drive for the given account
+func (c *DriveClient) ConnectedForAccount(accountID models.AccID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.accountRecipes[accountID]
+	return ok
+}
+
+// ConnectOAuthForAccount connects to Drive for a specific account using OAuth.
+// Per-account connections use the minimal drive.file scope (data minimization)
+// instead of the full Drive scope used by the global source.
+func (c *DriveClient) ConnectOAuthForAccount(accountID models.AccID, code string) (err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	accountConfig, err := c.oAuthLoginConfigForAccount()
+	if err != nil {
+		return err
+	}
+	tok, err := c.getTokenForAccount(accountConfig, accountID, code)
+	if err != nil {
+		return err
+	}
+	return c.configureDriveConnectionForAccount(accountConfig, accountID, tok)
+}
+
+func (c *DriveClient) getTokenForAccount(accountConfig *oauth2.Config, accountID models.AccID, code string) (*oauth2.Token, error) {
+	log.Debugf("Fetching token from google for account %s...", uuid.UUID(accountID).String())
+	tok, err := accountConfig.Exchange(context.Background(), code)
 	if err != nil {
 		return nil, err
 	}
-	err = c.saveToken(tok)
+	err = c.saveTokenForAccount(accountID, tok)
 	return tok, err
 }
 
-func (c *DriveClient) configureDriveConnection(token *oauth2.Token) (err error) {
-	client := c.oAuthConfig.Client(context.Background(), token)
+func (c *DriveClient) configureDriveConnectionForAccount(accountConfig *oauth2.Config, accountID models.AccID, token *oauth2.Token) (err error) {
+	client := accountConfig.Client(context.Background(), token)
 	service, err := drive.NewService(context.Background(), option.WithHTTPClient(client))
 	if err != nil {
 		return err
 	}
-	c.driveRecipes = newDriveRecipes(service)
+	c.accountRecipes[accountID] = newDriveRecipes(service)
+	c.accountTokens[accountID] = token
 	return nil
 }
 
-func (c *DriveClient) oAuthLoginConfig() (*oauth2.Config, error) {
+// oAuthLoginConfigForAccount builds the OAuth config for per-account
+// connections with the minimal drive.file scope (only files created by the
+// app are accessible — GDPR data minimization)
+func (c *DriveClient) oAuthLoginConfigForAccount() (*oauth2.Config, error) {
 	b, err := os.ReadFile(config.Config.GetString(DriveConnectionSecretCfg))
 	if err != nil {
 		return nil, err
 	}
 
-	config, err := google.ConfigFromJSON(b, drive.DriveScope)
+	config, err := google.ConfigFromJSON(b, drive.DriveFileScope)
 	if err != nil {
 		return nil, err
 	}
 	return config, nil
 }
 
-// OAuthLoginConfig returns the configuration for the Authentication endpoint
-func (c *DriveClient) OAuthLoginConfig() (*oauth2.Config, error) {
-	return c.oAuthLoginConfig()
+func (c *DriveClient) tokenFileForAccount(accountID models.AccID) string {
+	return "token-" + c.ID().String() + "-" + uuid.UUID(accountID).String() + ".json"
 }
 
-// tokenFromFile retrieves a Token from a given file path.
-// It returns the retrieved Token and any read error encountered.
-func (c *DriveClient) tokenFromFile() (*oauth2.Token, error) {
-	file := c.tokenFile()
-	f, err := os.Open(file) // #nosec
-	if err != nil {
-		return nil, err
+// saveTokenForAccount persists the account's token encrypted at rest
+// (AES-256-GCM when drive.tokenEncryptionKey is configured) with 0600 perms.
+// The file path is only logged at debug level.
+func (c *DriveClient) saveTokenForAccount(accountID models.AccID, token *oauth2.Token) error {
+	file := c.tokenFileForAccount(accountID)
+	log.Debugf("Saving credential file for account %s to: %s\n", uuid.UUID(accountID).String(), file)
+	if encryptionKey() == nil {
+		log.Warn("drive.tokenEncryptionKey is not set — writing per-account Drive token UNENCRYPTED (dev only)")
 	}
-	tok := &oauth2.Token{}
-	err = json.NewDecoder(f).Decode(tok)
-	if err != nil {
-		return tok, err
-	}
-	return tok, f.Close()
-
+	return saveEncryptedTokenFile(file, token)
 }
 
-// saveToken uses a file path to create a file and store the
-// token in it.
-func (c *DriveClient) saveToken(token *oauth2.Token) error {
-	file := c.tokenFile()
-	log.Infof("Saving credential file to: %s\n", file)
-	f, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600) // #nosec
+func (c *DriveClient) tokenFromFileForAccount(accountID models.AccID) (*oauth2.Token, error) {
+	return readTokenFile(c.tokenFileForAccount(accountID))
+}
+
+// revokeOAuthToken revokes the token at Google (best effort)
+func revokeOAuthToken(tok *oauth2.Token) error {
+	token := tok.RefreshToken
+	if token == "" {
+		token = tok.AccessToken
+	}
+	if token == "" {
+		return nil
+	}
+	// #nosec G107 -- constant URL
+	resp, err := http.PostForm("https://oauth2.googleapis.com/revoke", url.Values{"token": {token}})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	return json.NewEncoder(f).Encode(token) // #nosec
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("token revocation failed with status %s", resp.Status)
+	}
+	return nil
 }
 
-func (c *DriveClient) tokenFile() string {
-	return "token-" + c.ID().String() + ".json"
-}
-
-func getRecipesList(srv *drive.Service) *drive.FileList {
+// getRecipesList returns the files in the configured recipes folder.
+// It returns an error instead of killing the process (no log.Fatal in
+// request paths) and terminates when the folder is not found.
+func getRecipesList(srv *drive.Service) (*drive.FileList, error) {
 	r, err := srv.Files.List().PageSize(10).OrderBy("folder").Do()
 	if err != nil {
-		log.WithError(err).Fatalf("Unable to retrieve files from drive")
+		return nil, fmt.Errorf("unable to retrieve files from drive: %w", err)
 	}
 
 	recipesFolderName := config.Config.GetString(DriveRecipesFolderNameCfg)
 	recipesID := ""
 	for len(recipesID) == 0 {
-
 		for _, k := range r.Files {
 			if k.Name == recipesFolderName {
 				recipesID = k.Id
 			}
 		}
 
-		if (len(recipesID) == 0) && (len(r.NextPageToken) > 0) {
+		if len(recipesID) == 0 {
+			if len(r.NextPageToken) == 0 {
+				return nil, fmt.Errorf("recipes folder %q not found in drive", recipesFolderName)
+			}
 			r, err = srv.Files.List().PageToken(r.NextPageToken).PageSize(100).OrderBy("folder").Do()
 			if err != nil {
-				log.Fatalf("Unable to retrieve next files: %v", err)
+				return nil, fmt.Errorf("unable to retrieve next files: %w", err)
 			}
 		}
 	}
 	r1, err := srv.Files.List().Q(fmt.Sprintf("'%v' in parents", recipesID)).Do()
 	if err != nil {
-		log.Fatalf("Unable to retrieve recipes folder: %v", err)
+		return nil, fmt.Errorf("unable to retrieve recipes folder: %w", err)
 	}
 
-	return r1
+	return r1, nil
 }
 
 func downloadHTML(srv *drive.Service, id string) (io.Reader, error) {

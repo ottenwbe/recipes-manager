@@ -289,6 +289,77 @@ Builds a development Docker image with debugging enabled.
 
 ## API Documentation
 
+### API Endpoints Overview
+
+Recipes-manager provides a RESTful API organized under the `/api/v1/` base path, with additional infrastructure endpoints at the root level.
+
+#### **Recipes API** (`/api/v1/recipes`)
+
+| Method | Endpoint | Description | Authentication |
+|--------|----------|-------------|----------------|
+| GET | `/api/v1/recipes` | List all recipes | Optional (public read) |
+| GET | `/api/v1/recipes/me` | List recipes owned by authenticated user | Required |
+| POST | `/api/v1/recipes` | Create a new recipe | Required |
+| GET | `/api/v1/recipes-random` | Get a random recipe | Optional (public read) |
+| GET | `/api/v1/recipes-count` | Get total number of recipes | Optional (public read) |
+| GET | `/api/v1/recipes/:recipe` | Get a specific recipe by ID | Optional (public read) |
+| PUT | `/api/v1/recipes/:recipe` | Update a specific recipe | Required (owner only) |
+| DELETE | `/api/v1/recipes/:recipe` | Delete a specific recipe | Required (owner only) |
+| GET | `/api/v1/recipes/:recipe/pictures` | List all pictures for a recipe | Optional (public read) |
+| GET | `/api/v1/recipes/:recipe/pictures/:name` | Get a specific recipe picture | Optional (public read) |
+
+#### **Sources API** (`/api/v1/sources`) — REMOVED
+
+The old global (system-wide) source endpoints were removed; only the per-account
+Account Sources API below remains. Existing global Drive tokens (`token-<id>.json`)
+are no longer used — users reconnect via `POST /api/v1/accounts/me/sources`.
+The UI must use the Account Sources API (see `recipes-manager-ui/src/api/`).
+
+#### **Account Sources API** (`/api/v1/accounts/me/sources`)
+
+| Method | Endpoint | Description | Authentication |
+|--------|----------|-------------|----------------|
+| GET | `/api/v1/accounts/me/sources` | List all sources connected to the authenticated account | Required |
+| POST | `/api/v1/accounts/me/sources` | Connect a new source to the account | Required |
+| GET | `/api/v1/accounts/me/sources/:sourceId` | Get details of a specific account source | Required |
+| PUT | `/api/v1/accounts/me/sources/:sourceId` | Update an account source (e.g., rename) | Required |
+| DELETE | `/api/v1/accounts/me/sources/:sourceId` | Disconnect a source from the account | Required |
+| POST | `/api/v1/accounts/me/sources/:sourceId/sync` | Trigger manual sync for a source | Required |
+| GET | `/api/v1/accounts/me/sources/:sourceId/status` | Get sync status of a source | Required |
+| PATCH | `/api/v1/accounts/me/sources/:sourceId/recipes` | Import recipes from account source | Required |
+| POST | `/api/v1/accounts/me/sources/:sourceId/recipes` | Export recipes to account source (501 for read-only sources such as Drive) | Required |
+| GET | `/api/v1/accounts/me/sources/:sourceId/connect` | Initiate OAuth flow for an account-specific source | Required |
+| GET | `/api/v1/accounts/me/sources/:sourceId/oauth` | OAuth callback for an account-specific source | Required |
+
+**Note on Account Sources:**
+- All account source endpoints require authentication
+- Each user can only access their own sources (IDOR protection)
+- OAuth flows use minimal scopes (e.g., `drive.file` for Google Drive) for data minimization
+- OAuth tokens are encrypted at rest using AES-256-GCM
+- Return URLs are validated to prevent open redirect attacks
+
+#### **Authentication API** (`/api/v1/auth`)
+
+| Method | Endpoint | Description | Authentication |
+|--------|----------|-------------|----------------|
+| GET | `/api/v1/auth/status` | Get current authentication status | Optional |
+| GET | `/api/v1/auth/keycloak/token` | Get Keycloak token (if enabled) | Required |
+| GET | `/api/v1/auth/keycloak/login` | Initiate Keycloak login | Optional |
+| GET | `/api/v1/auth/keycloak/logout` | Keycloak logout | Required |
+| GET | `/api/v1/oauth` | OAuth response handler | Required |
+
+#### **Infrastructure Endpoints** (Root Level)
+
+| Method | Endpoint | Description | Authentication |
+|--------|----------|-------------|----------------|
+| GET | `/version` | Get application version information | None |
+| GET | `/health` | Health check endpoint | None |
+
+**Note on Public Read Access:**
+- GET requests to `/api/v1/recipes*` endpoints are publicly accessible (no authentication required) for read-only operations
+- All other operations (POST, PUT, DELETE) require authentication
+- When Keycloak is disabled (dev mode), authentication is not enforced but recipe ownership is still tracked
+
 ### Generate the Documentation 
  
 The Swagger API documentation is based on [gin-swagger](https://github.com/swaggo/gin-swagger):
@@ -302,6 +373,8 @@ Alternatively, use:
 ```
 make api-docu
 ```
+
+The interactive Swagger UI is available at `/swagger/index.html` when the service is running.
 
 ## Disclaimer
 

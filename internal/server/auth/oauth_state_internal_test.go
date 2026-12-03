@@ -5,50 +5,168 @@ package auth
 import (
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/ottenwbe/recipes-manager/models"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("OAuth state expiry and capacity", func() {
-
-	var sm *StateMap
-
+var _ = Describe("OAuth State", func() {
 	BeforeEach(func() {
-		sm = &StateMap{m: make(map[string]*State)}
+		// Clear the state map before each test
+		States = &StateMap{m: make(map[string]*State)}
 	})
 
-	It("expires states older than StateTTL", func() {
-		state := sm.CreateState("http://localhost:3000", false)
-		sm.m[state.StateString].createdAt = time.Now().Add(-2 * StateTTL)
+	Describe("State struct", func() {
+		It("should report expiration correctly", func() {
+			state := &State{
+				StateString: "test",
+				createdAt:   time.Now().Add(-11 * time.Minute),
+			}
+			Expect(state.expired()).To(BeTrue())
 
-		found, ok := sm.Get(state.StateString)
-		Expect(ok).To(BeFalse())
-		Expect(found).To(BeNil())
-		Expect(sm.FindAndDelete(state.StateString)).To(BeNil())
+			state.createdAt = time.Now().Add(-9 * time.Minute)
+			Expect(state.expired()).To(BeFalse())
+		})
+
+		It("should identify account-specific states", func() {
+			state := &State{
+				StateString: "test",
+				AccountID:   models.AccID(uuid.New()),
+			}
+			Expect(state.IsAccountSpecific()).To(BeTrue())
+
+			state.AccountID = models.AccID{}
+			Expect(state.IsAccountSpecific()).To(BeFalse())
+		})
 	})
 
-	It("keeps fresh states valid", func() {
-		state := sm.CreateState("http://localhost:3000", true)
+	Describe("StateMap", func() {
+		It("should create and retrieve states", func() {
+			state := States.CreateState("http://return.url", false)
+			Expect(state).ToNot(BeNil())
+			Expect(state.StateString).ToNot(BeEmpty())
 
-		found, ok := sm.Get(state.StateString)
-		Expect(ok).To(BeTrue())
-		Expect(found.Signup).To(BeTrue())
+			retrieved, ok := States.Get(state.StateString)
+			Expect(ok).To(BeTrue())
+			Expect(retrieved).To(Equal(state))
+		})
+
+		It("should return nil for non-existent states", func() {
+			_, ok := States.Get("nonexistent")
+			Expect(ok).To(BeFalse())
+		})
+
+		It("should delete states on FindAndDelete", func() {
+			state := States.CreateState("http://return.url", false)
+			retrieved := States.FindAndDelete(state.StateString)
+			Expect(retrieved).To(Equal(state))
+
+			_, ok := States.Get(state.StateString)
+			Expect(ok).To(BeFalse())
+		})
+
+		It("should return nil for expired states on FindAndDelete", func() {
+			state := &State{
+				StateString: "expired",
+				createdAt:   time.Now().Add(-11 * time.Minute),
+			}
+			States.m["expired"] = state
+
+			retrieved := States.FindAndDelete("expired")
+			Expect(retrieved).To(BeNil())
+		})
+
+		It("should purge expired states on retrieval", func() {
+			state := &State{
+				StateString: "expired",
+				createdAt:   time.Now().Add(-11 * time.Minute),
+			}
+			States.m["expired"] = state
+
+			_, ok := States.Get("expired")
+			Expect(ok).To(BeFalse())
+		})
+
+		It("should create account-specific states with validated return URL", func() {
+			accountID := models.AccID(uuid.New())
+			sourceID := uuid.New().String()
+
+			// Use a valid return URL
+			state := States.CreateAccountSourceState(
+				"http://localhost:8080/#!/src",
+				false,
+				accountID,
+				sourceID,
+				models.GoogleDriveSource,
+			)
+			Expect(state).ToNot(BeNil())
+			Expect(state.AccountID).To(Equal(accountID))
+			Expect(state.SourceID).To(Equal(sourceID))
+			Expect(state.SourceType).To(Equal(models.GoogleDriveSource))
+			Expect(state.IsAccountSpecific()).To(BeTrue())
+		})
+
+		It("should reject invalid return URLs for account-specific states", func() {
+			accountID := models.AccID(uuid.New())
+			sourceID := uuid.New().String()
+
+			// Use an invalid return URL (not in allowlist)
+			state := States.CreateAccountSourceState(
+				"http://evil.com/steal",
+				false,
+				accountID,
+				sourceID,
+				models.GoogleDriveSource,
+			)
+			// Should return nil because the URL is not in the allowlist
+			Expect(state).To(BeNil())
+		})
+
+		It("should cap the number of states", func() {
+			// Create MaxStates + 1 states
+			for i := 0; i < MaxStates+1; i++ {
+				States.CreateState("http://return.url", false)
+			}
+
+			// The state map should not exceed MaxStates
+			Expect(len(States.m)).To(BeNumerically("<=", MaxStates))
+		})
 	})
 
-	It("purges expired states when the cache grows beyond MaxStates", func() {
-		// fill the map with MaxStates-1 fresh states
-		for i := 0; i < MaxStates-1; i++ {
-			sm.CreateState("http://localhost:3000", false)
-		}
-		// add one state that is already expired -> map is at the cap
-		expired := sm.CreateState("http://old", false)
-		sm.m[expired.StateString].createdAt = time.Now().Add(-2 * StateTTL)
-		Expect(sm.m).To(HaveLen(MaxStates))
+	Describe("ValidateReturnURL", func() {
+		It("should allow URLs in the allowlist", func() {
+			// The default allowlist includes localhost URLs
+			Expect(ValidateReturnURL("http://localhost:8080/#!/src")).ToNot(BeEmpty())
+			Expect(ValidateReturnURL("http://localhost:3000/settings/sources")).ToNot(BeEmpty())
+		})
 
-		// the next insert purges the expired state and stays at the cap
-		sm.CreateState("http://localhost:3000", false)
-		Expect(sm.m).To(HaveLen(MaxStates))
-		_, ok := sm.m[expired.StateString]
-		Expect(ok).To(BeFalse())
+		It("should reject URLs not in the allowlist", func() {
+			Expect(ValidateReturnURL("http://evil.com/steal")).To(BeEmpty())
+			Expect(ValidateReturnURL("https://phishing.site/login")).To(BeEmpty())
+		})
+
+		It("should reject empty URLs", func() {
+			Expect(ValidateReturnURL("")).To(BeEmpty())
+		})
+	})
+
+	Describe("newAccountSourceState", func() {
+		It("should create a state with all required fields", func() {
+			accountID := models.AccID(uuid.New())
+			sourceID := uuid.New().String()
+			url := "http://return.url"
+
+			state := newAccountSourceState(url, false, "test-state", accountID, sourceID, models.GoogleDriveSource)
+
+			Expect(state.StateString).To(Equal("test-state"))
+			Expect(state.URL).To(Equal(url))
+			Expect(state.Signup).To(BeFalse())
+			Expect(state.AccountID).To(Equal(accountID))
+			Expect(state.SourceID).To(Equal(sourceID))
+			Expect(state.SourceType).To(Equal(models.GoogleDriveSource))
+			Expect(state.IsAccountSpecific()).To(BeTrue())
+		})
 	})
 })
