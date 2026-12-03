@@ -14,6 +14,7 @@ import (
 	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/internal/server"
 	"github.com/ottenwbe/recipes-manager/models"
+	"golang.org/x/oauth2"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -271,4 +272,8 @@ func NewMockSyncService() *MockSyncService {
 
 func (m *MockSyncService) SyncAccountSource(accountID models.AccID, sourceID string) error {
 	return m.SyncAccountSourceFunc(accountID, sourceID)
+}
+
+func (m *MockAccountSourceService) OAuthLoginConfigForAccount() (*oauth2.Config, error) {
+	return nil, nil
 }

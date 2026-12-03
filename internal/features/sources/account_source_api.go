@@ -541,24 +541,13 @@ func (a *AccountSourceAPI) oauthConnect(c *server.APICallContext) {
 		return
 	}
 
-	// Get OAuth config from the appropriate source client
-	// For now, we only support Google Drive
-	src, err := a.getSourceClientForType(accountSource.Type)
+	// Get OAuth config with the minimal scope (drive.file for Google Drive)
+	// for account-specific connections (data minimization — GDPR)
+	oAuthConfig, err := a.accountSourceService.OAuthLoginConfigForAccount()
 	if err != nil {
 		c.JSON(http.StatusBadRequest, server.H{"error": err.Error()})
 		return
 	}
-
-	oAuthConfig, err := src.OAuthLoginConfig()
-	if err != nil {
-		c.JSON(http.StatusBadRequest, server.H{"error": err.Error()})
-		return
-	}
-
-	// For account-specific sources, use the minimal scope (drive.file for Google Drive)
-	// This is already handled in DriveClient.OAuthLoginConfigForAccount()
-	// but we need to check if we should use that instead
-	// For now, use the standard config and let the DriveClient handle scope
 
 	authURL := oAuthConfig.AuthCodeURL(state.StateString, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))
 

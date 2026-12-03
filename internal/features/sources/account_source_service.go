@@ -32,6 +32,11 @@ type AccountSourceService interface {
 	// StartOAuthFlow initiates the OAuth flow for a source and returns the OAuth URL
 	StartOAuthFlow(accountID models.AccID, sourceID string, redirectURL string) (string, error)
 
+	// OAuthLoginConfigForAccount returns the OAuth configuration with the
+	// minimal scope for per-account source connections (e.g. drive.file for
+	// Google Drive) — data minimization for per-account OAuth flows.
+	OAuthLoginConfigForAccount() (*oauth2.Config, error)
+
 	// CompleteOAuthFlow completes the OAuth flow and stores tokens (encrypted)
 	CompleteOAuthFlow(accountID models.AccID, sourceID string, code string) error
 
@@ -129,9 +134,23 @@ func (s *DefaultAccountSourceService) UpdateAccountSource(accountID models.AccID
 	return existing, nil
 }
 
-// DeleteAccountSource removes an account-source mapping
+// DeleteAccountSource removes an account-source mapping and revokes the
+// provider token (e.g. Google Drive) of the account before dropping it
 func (s *DefaultAccountSourceService) DeleteAccountSource(accountID models.AccID, sourceID string) error {
-	return s.repository.DeleteAccountSource(accountID, sourceID)
+	if err := s.repository.DeleteAccountSource(accountID, sourceID); err != nil {
+		return err
+	}
+	// Best effort: revoke the provider token and drop the cached connection
+	if err := s.driveClient.DisconnectAccount(accountID); err != nil {
+		log.WithError(err).Warn("Could not fully disconnect the Drive account source")
+	}
+	return nil
+}
+
+// OAuthLoginConfigForAccount returns the OAuth configuration with the minimal
+// scope (drive.file for Google Drive) for per-account connections.
+func (s *DefaultAccountSourceService) OAuthLoginConfigForAccount() (*oauth2.Config, error) {
+	return s.driveClient.oAuthLoginConfigForAccount()
 }
 
 // StartOAuthFlow initiates the OAuth flow for a source
