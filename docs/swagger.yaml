@@ -7,6 +7,40 @@ definitions:
       keycloakEnabled:
         type: boolean
     type: object
+  models.AccountSource:
+    properties:
+      accountId:
+        description: AccountID is the ID of the account that owns this source
+        type: string
+      connectedAt:
+        description: ConnectedAt is when the source was first connected
+        type: string
+      enabled:
+        description: Enabled indicates if this source is active
+        type: boolean
+      id:
+        description: |-
+          ID is the unique identifier for this account-source mapping
+          (bson key "id" for consistency with the rest of the codebase, not "_id")
+        type: string
+      lastSyncedAt:
+        description: LastSyncedAt is when the source was last synchronized
+        type: string
+      name:
+        description: Name is a user-friendly name for this source connection
+        type: string
+      sourceId:
+        description: SourceID is the ID of the source configuration
+        type: string
+      syncStatus:
+        allOf:
+        - $ref: '#/definitions/models.SourceSyncStatus'
+        description: SyncStatus is the current synchronization status
+      type:
+        allOf:
+        - $ref: '#/definitions/models.SourceType'
+        description: Type is the type of source (e.g., "google-drive", "dropbox")
+    type: object
   models.Ingredients:
     properties:
       amount:
@@ -56,6 +90,65 @@ definitions:
       picture:
         type: string
     type: object
+  models.SourceSyncStatus:
+    enum:
+    - unknown
+    - synced
+    - syncing
+    - error
+    type: string
+    x-enum-varnames:
+    - SyncStatusUnknown
+    - SyncStatusSynced
+    - SyncStatusSyncing
+    - SyncStatusError
+  models.SourceType:
+    enum:
+    - google-drive
+    - dropbox
+    - local
+    type: string
+    x-enum-varnames:
+    - GoogleDriveSource
+    - DropboxSource
+    - LocalSource
+  sources.AccountSourceOAuthResponse:
+    properties:
+      oauthUrl:
+        type: string
+      state:
+        type: string
+    type: object
+  sources.ConnectAccountSourceRequest:
+    properties:
+      name:
+        type: string
+      sourceId:
+        type: string
+      type:
+        $ref: '#/definitions/models.SourceType'
+    type: object
+  sources.ExportRequest:
+    properties:
+      recipeIds:
+        items:
+          type: string
+        type: array
+    type: object
+  sources.ExportResponse:
+    properties:
+      exported:
+        type: integer
+      message:
+        type: string
+    type: object
+  sources.ImportResponse:
+    properties:
+      imported:
+        type: integer
+      status:
+        type: string
+    type: object
   sources.SourceOAuthConnectResponse:
     properties:
       id:
@@ -72,6 +165,25 @@ definitions:
       name:
         type: string
       version:
+        type: string
+    type: object
+  sources.SyncResponse:
+    properties:
+      message:
+        type: string
+      status:
+        type: string
+    type: object
+  sources.SyncStatusResponse:
+    properties:
+      syncStatus:
+        $ref: '#/definitions/models.SourceSyncStatus'
+    type: object
+  sources.UpdateAccountSourceRequest:
+    properties:
+      enabled:
+        type: boolean
+      name:
         type: string
     type: object
   version.Version:
@@ -92,6 +204,434 @@ info:
   title: Swagger API documentation for recipes-manager
   version: "1.0"
 paths:
+  /accounts/me/sources:
+    get:
+      description: List all sources connected to the authenticated account
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/models.AccountSource'
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: List account sources
+      tags:
+      - Account Sources
+    post:
+      consumes:
+      - application/json
+      description: Connect a new source to the authenticated account
+      parameters:
+      - description: Source connection request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sources.ConnectAccountSourceRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/models.AccountSource'
+        "400":
+          description: Bad request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Connect account source
+      tags:
+      - Account Sources
+  /accounts/me/sources/{sourceId}:
+    delete:
+      description: Disconnect a source from the authenticated account
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Disconnect account source
+      tags:
+      - Account Sources
+    get:
+      description: Get details of a specific account source
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.AccountSource'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get account source
+      tags:
+      - Account Sources
+    put:
+      consumes:
+      - application/json
+      description: Update an account source (e.g., rename)
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      - description: Update request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sources.UpdateAccountSourceRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.AccountSource'
+        "400":
+          description: Bad request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Update account source
+      tags:
+      - Account Sources
+  /accounts/me/sources/{sourceId}/connect:
+    get:
+      description: Initiate OAuth flow for connecting an account-specific source
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      - description: Redirect URL after OAuth
+        in: query
+        name: redirect
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sources.AccountSourceOAuthResponse'
+        "400":
+          description: Bad request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Initiate OAuth flow for account source
+      tags:
+      - Account Sources
+  /accounts/me/sources/{sourceId}/oauth:
+    get:
+      description: Handles the OAuth callback after user authorizes the connection
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      - description: OAuth state
+        in: query
+        name: state
+        required: true
+        type: string
+      - description: OAuth authorization code
+        in: query
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "302":
+          description: Redirect to return URL
+        "400":
+          description: Bad request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: OAuth callback for account source
+      tags:
+      - Account Sources
+  /accounts/me/sources/{sourceId}/recipes:
+    patch:
+      description: Import recipes from an account source
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sources.ImportResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Import from account source
+      tags:
+      - Account Sources
+    post:
+      consumes:
+      - application/json
+      description: Export recipes to an account source
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      - description: Export request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sources.ExportRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sources.ExportResponse'
+        "400":
+          description: Bad request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Export to account source
+      tags:
+      - Account Sources
+  /accounts/me/sources/{sourceId}/status:
+    get:
+      description: Get sync status of an account source
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sources.SyncStatusResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get sync status
+      tags:
+      - Account Sources
+  /accounts/me/sources/{sourceId}/sync:
+    post:
+      description: Trigger manual sync for an account source
+      parameters:
+      - description: Source ID
+        in: path
+        name: sourceId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/sources.SyncResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Trigger sync
+      tags:
+      - Account Sources
   /auth/keycloak/login:
     get:
       description: Redirects to the Keycloak authorization code flow; set signup=true

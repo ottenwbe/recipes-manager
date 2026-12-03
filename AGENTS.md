@@ -4,6 +4,8 @@ Go backend for Recipes Manager: Gin REST API, MongoDB, Viper config, Keycloak au
 
 Module: `github.com/ottenwbe/recipes-manager` (Go 1.26). Application-internal packages live under `internal/` (currently `internal/config`, `internal/db`, `internal/logging`, `internal/server`, `internal/version`, and `internal/features/` with the feature packages `internal/features/account`, `internal/features/recipes` and `internal/features/sources`). The shared recipe domain types live in `models/`. Feature packages live in `internal/features/`; entrypoint is `main.go` at the root. The former monolithic `core/` package has been split into focused packages.
 
+**Note**: For a comprehensive overview of the system architecture, including the updated design with account-specific sources, refer to [design/ARCHITECTURE.md](design/ARCHITECTURE.md).
+
 ## Go standards
 
 - Follow standard Go conventions: idiomatic naming, small focused functions, explicit error handling (`if err != nil { ... }`), no panics in request paths.
@@ -49,3 +51,9 @@ All tests use **Ginkgo v2 + Gomega** (already in `go.mod`). Do not write plain `
   ```
 - Run tests with `make test` (runs `test.sh`: starts a MongoDB container, then `ginkgo -v -cover ./...`). DB-backed tests require that MongoDB, so prefer `make test` over raw `go test`. For a single package: `ginkgo ./recipes/...`.
 - New package? Add a `<pkg>_suite_test.go` bootstrap with `RunSpecs` before adding specs.
+
+## Design Documents
+
+The `design/` directory contains the system architecture and feature specifications. **[ARCHITECTURE.md](design/ARCHITECTURE.md)** is the primary reference for understanding the overall system architecture. Feature-specific designs are documented in files following the `FEATURE_*.md` naming pattern.
+
+**Important**: Before implementing any new feature, document its requirements and specifications in the `design/` folder first, following the `FEATURE_*.md` pattern.

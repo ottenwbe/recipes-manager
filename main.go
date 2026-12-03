@@ -118,6 +118,16 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 	// Create account repository
 	accountRepo := account.NewMongoAccountRepository(database)
 
+	// Create account source repository
+	accountSourceRepo := sources.NewMongoAccountSourceRepository(database)
+
+	// Create DriveClient for account-specific operations
+	driveClient := sources.OpenNewGoogleDriveConnection()
+
+	// Create services
+	accountSourceService := sources.NewAccountSourceService(accountSourceRepo, driveClient)
+	syncService := sources.NewSyncService(accountSourceRepo, srcRepository, recipesDB)
+
 	corsOrigin := config.Config.GetString(server.CorsOriginCfg)
 	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(accountRepo))
 
@@ -125,6 +135,7 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 		return nil, err
 	}
 	sources.AddSourcesAPIToHandler(handler, srcRepository, recipesDB)
+	sources.AddAccountSourcesAPIToHandler(handler, accountSourceService, syncService, srcRepository, recipesDB)
 	server.AddServerAPIToHandler(handler, func() error { return recipesDB.Ping() })
 	account.AddAuthAPIsToHandler(handler, accountRepo)
 

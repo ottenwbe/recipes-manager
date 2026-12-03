@@ -5,10 +5,10 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"sync"
 	"time"
 
+	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -20,17 +20,33 @@ const (
 	MaxStates = 10000
 )
 
-// State stored when getting Token
+// State stored when getting Token for OAuth flows
 type State struct {
-	URL         string
-	Signup      bool
+	// URL is the return URL after OAuth completes
+	URL string
+	// Signup indicates if this OAuth flow is for account signup
+	Signup bool
+	// StateString is the random string used as the OAuth state parameter
 	StateString string
-	createdAt   time.Time
+	// createdAt is when this state was created
+	createdAt time.Time
+	// AccountID is the account that initiated this OAuth flow (for account-specific sources)
+	// Zero value means this is a non-account-specific (global) OAuth flow
+	AccountID models.AccID
+	// SourceID is the source ID for account-specific OAuth flows
+	SourceID string
+	// SourceType is the type of source (e.g., google-drive, dropbox)
+	SourceType models.SourceType
 }
 
 // expired reports whether the state is older than StateTTL
 func (s *State) expired() bool {
 	return time.Since(s.createdAt) > StateTTL
+}
+
+// IsAccountSpecific returns true if this state is for an account-specific OAuth flow
+func (s *State) IsAccountSpecific() bool {
+	return s.AccountID != models.AccID{}
 }
 
 // StateMap type to cache all states
@@ -86,8 +102,52 @@ func (sm *StateMap) CreateState(url string, signup bool) *State {
 
 	state := newState(url, signup, stateString)
 
-	v, _ := json.Marshal(state)
-	log.Infof("State Stored: %s", string(v))
+	// Log state creation without sensitive information
+	log.WithFields(log.Fields{
+		"state":  stateString,
+		"url":    url,
+		"signup": signup,
+	}).Debug("OAuth state created")
+
+	sm.Lock()
+	defer sm.Unlock()
+	sm.purgeExpiredLocked()
+	if len(sm.m) >= MaxStates {
+		log.WithField("maxStates", MaxStates).Warn("OAuth state cache full, dropping oldest state")
+		sm.dropOldestLocked()
+	}
+	sm.m[stateString] = state
+	return state
+}
+
+// CreateAccountSourceState creates a state for account-specific OAuth flows
+func (sm *StateMap) CreateAccountSourceState(url string, signup bool, accountID models.AccID, sourceID string, sourceType models.SourceType) *State {
+	var stateSeed [16]byte
+	if _, err := rand.Read(stateSeed[:]); err != nil {
+		log.WithError(err).Error("Could not create oauth state")
+	}
+	stateString := hex.EncodeToString(stateSeed[:])
+
+	// Validate the return URL to prevent open redirects
+	validatedURL := ValidateReturnURL(url)
+	if validatedURL == "" {
+		log.WithFields(log.Fields{
+			"url":       url,
+			"accountID": accountID,
+			"sourceID":  sourceID,
+		}).Warn("OAuth state creation rejected: invalid return URL")
+		return nil
+	}
+
+	state := newAccountSourceState(validatedURL, signup, stateString, accountID, sourceID, sourceType)
+
+	// Log state creation without sensitive information
+	log.WithFields(log.Fields{
+		"state":      stateString,
+		"accountID":  accountID,
+		"sourceID":   sourceID,
+		"sourceType": sourceType,
+	}).Debug("Account-specific OAuth state created")
 
 	sm.Lock()
 	defer sm.Unlock()
@@ -130,5 +190,63 @@ func newState(url string, signup bool, stateString string) *State {
 		URL:         url,
 		Signup:      signup,
 		createdAt:   time.Now(),
+	}
+}
+
+// newAccountSourceState creates a state for account-specific OAuth flows
+func newAccountSourceState(url string, signup bool, stateString string, accountID models.AccID, sourceID string, sourceType models.SourceType) *State {
+	return &State{
+		StateString: stateString,
+		URL:         url,
+		Signup:      signup,
+		createdAt:   time.Now(),
+		AccountID:   accountID,
+		SourceID:    sourceID,
+		SourceType:  sourceType,
+	}
+}
+
+// ValidateReturnURL validates a return URL to prevent open redirects.
+// It only allows same-origin URLs or URLs from a configured allowlist.
+// Returns the validated URL if safe, or an empty string if unsafe.
+// This prevents open-redirect/phishing vulnerabilities.
+func ValidateReturnURL(returnURL string) string {
+	if returnURL == "" {
+		return ""
+	}
+
+	// For now, implement a simple same-origin check
+	// In production, this should be configurable via an allowlist
+	// The allowlist can be set via configuration
+	allowList := GetAllowedReturnURLs()
+
+	// Check if the URL is in the allowlist
+	for _, allowed := range allowList {
+		if returnURL == allowed {
+			return returnURL
+		}
+	}
+
+	// Additional security: prevent common open redirect patterns
+	// This is a fallback - the allowlist should be the primary mechanism
+	// If no allowlist is configured, we use a very restrictive policy
+	if len(allowList) == 0 {
+		log.Warn("No return URL allowlist configured - OAuth redirects are disabled for security")
+		return ""
+	}
+
+	return ""
+}
+
+// GetAllowedReturnURLs returns the configured allowlist of return URLs
+// This can be extended to read from configuration
+func GetAllowedReturnURLs() []string {
+	// Default allowlist - can be configured via environment variables or config files
+	// For security, this should be explicitly configured in production
+	return []string{
+		"http://localhost:8080/#!/src",
+		"http://localhost:3000/settings/sources",
+		"https://localhost:8080/#!/src",
+		"https://localhost:3000/settings/sources",
 	}
 }

@@ -12,6 +12,651 @@
     },
     "basePath": "/api/v1",
     "paths": {
+        "/accounts/me/sources": {
+            "get": {
+                "description": "List all sources connected to the authenticated account",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "List account sources",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/models.AccountSource"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Connect a new source to the authenticated account",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Connect account source",
+                "parameters": [
+                    {
+                        "description": "Source connection request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sources.ConnectAccountSourceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/models.AccountSource"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/me/sources/{sourceId}": {
+            "get": {
+                "description": "Get details of a specific account source",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Get account source",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.AccountSource"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "Update an account source (e.g., rename)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Update account source",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Update request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sources.UpdateAccountSourceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.AccountSource"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "Disconnect a source from the authenticated account",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Disconnect account source",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/me/sources/{sourceId}/connect": {
+            "get": {
+                "description": "Initiate OAuth flow for connecting an account-specific source",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Initiate OAuth flow for account source",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Redirect URL after OAuth",
+                        "name": "redirect",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sources.AccountSourceOAuthResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/me/sources/{sourceId}/oauth": {
+            "get": {
+                "description": "Handles the OAuth callback after user authorizes the connection",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "OAuth callback for account source",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "OAuth state",
+                        "name": "state",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "OAuth authorization code",
+                        "name": "code",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "Redirect to return URL"
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/me/sources/{sourceId}/recipes": {
+            "post": {
+                "description": "Export recipes to an account source",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Export to account source",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Export request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sources.ExportRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sources.ExportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "description": "Import recipes from an account source",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Import from account source",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sources.ImportResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/me/sources/{sourceId}/status": {
+            "get": {
+                "description": "Get sync status of an account source",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Get sync status",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sources.SyncStatusResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/me/sources/{sourceId}/sync": {
+            "post": {
+                "description": "Trigger manual sync for an account source",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Trigger sync",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source ID",
+                        "name": "sourceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/sources.SyncResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/auth/keycloak/login": {
             "get": {
                 "description": "Redirects to the Keycloak authorization code flow; set signup=true to register a new account",
@@ -662,6 +1307,55 @@
                 }
             }
         },
+        "models.AccountSource": {
+            "type": "object",
+            "properties": {
+                "accountId": {
+                    "description": "AccountID is the ID of the account that owns this source",
+                    "type": "string"
+                },
+                "connectedAt": {
+                    "description": "ConnectedAt is when the source was first connected",
+                    "type": "string"
+                },
+                "enabled": {
+                    "description": "Enabled indicates if this source is active",
+                    "type": "boolean"
+                },
+                "id": {
+                    "description": "ID is the unique identifier for this account-source mapping\n(bson key \"id\" for consistency with the rest of the codebase, not \"_id\")",
+                    "type": "string"
+                },
+                "lastSyncedAt": {
+                    "description": "LastSyncedAt is when the source was last synchronized",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name is a user-friendly name for this source connection",
+                    "type": "string"
+                },
+                "sourceId": {
+                    "description": "SourceID is the ID of the source configuration",
+                    "type": "string"
+                },
+                "syncStatus": {
+                    "description": "SyncStatus is the current synchronization status",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.SourceSyncStatus"
+                        }
+                    ]
+                },
+                "type": {
+                    "description": "Type is the type of source (e.g., \"google-drive\", \"dropbox\")",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.SourceType"
+                        }
+                    ]
+                }
+            }
+        },
         "models.Ingredients": {
             "type": "object",
             "properties": {
@@ -736,6 +1430,92 @@
                 }
             }
         },
+        "models.SourceSyncStatus": {
+            "type": "string",
+            "enum": [
+                "unknown",
+                "synced",
+                "syncing",
+                "error"
+            ],
+            "x-enum-varnames": [
+                "SyncStatusUnknown",
+                "SyncStatusSynced",
+                "SyncStatusSyncing",
+                "SyncStatusError"
+            ]
+        },
+        "models.SourceType": {
+            "type": "string",
+            "enum": [
+                "google-drive",
+                "dropbox",
+                "local"
+            ],
+            "x-enum-varnames": [
+                "GoogleDriveSource",
+                "DropboxSource",
+                "LocalSource"
+            ]
+        },
+        "sources.AccountSourceOAuthResponse": {
+            "type": "object",
+            "properties": {
+                "oauthUrl": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                }
+            }
+        },
+        "sources.ConnectAccountSourceRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "sourceId": {
+                    "type": "string"
+                },
+                "type": {
+                    "$ref": "#/definitions/models.SourceType"
+                }
+            }
+        },
+        "sources.ExportRequest": {
+            "type": "object",
+            "properties": {
+                "recipeIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "sources.ExportResponse": {
+            "type": "object",
+            "properties": {
+                "exported": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "sources.ImportResponse": {
+            "type": "object",
+            "properties": {
+                "imported": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "sources.SourceOAuthConnectResponse": {
             "type": "object",
             "properties": {
@@ -760,6 +1540,36 @@
                     "type": "string"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "sources.SyncResponse": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "sources.SyncStatusResponse": {
+            "type": "object",
+            "properties": {
+                "syncStatus": {
+                    "$ref": "#/definitions/models.SourceSyncStatus"
+                }
+            }
+        },
+        "sources.UpdateAccountSourceRequest": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "name": {
                     "type": "string"
                 }
             }

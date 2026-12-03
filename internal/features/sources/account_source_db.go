@@ -6,11 +6,25 @@ import (
 	"context"
 	"errors"
 
+	"github.com/ottenwbe/recipes-manager/internal/config"
+	"github.com/ottenwbe/recipes-manager/internal/db"
 	"github.com/ottenwbe/recipes-manager/models"
+	log "github.com/sirupsen/logrus"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+// AccountSourceDBCfg is the config key for the account sources database name
+const AccountSourceDBCfg = "accountSourceDB.name"
+
+// AccountSourceCollectionCfg is the config key for the account sources collection name
+const AccountSourceCollectionCfg = "accountSourceDB.collection"
+
+func init() {
+	config.Config.SetDefault(AccountSourceDBCfg, "recipes")
+	config.Config.SetDefault(AccountSourceCollectionCfg, "account_sources")
+}
 
 // MongoAccountSourceRepository implements AccountSourceRepository using MongoDB
 type MongoAccountSourceRepository struct {
@@ -18,10 +32,32 @@ type MongoAccountSourceRepository struct {
 }
 
 // NewMongoAccountSourceRepository creates a new MongoAccountSourceRepository
-func NewMongoAccountSourceRepository(db *mongo.Database) *MongoAccountSourceRepository {
-	return &MongoAccountSourceRepository{
-		collection: db.Collection("account_sources"),
+func NewMongoAccountSourceRepository(database db.DB) *MongoAccountSourceRepository {
+	mongoClient, ok := database.(*db.MongoClient)
+	if !ok {
+		log.Fatal("provided database is not a mongo client")
+		return nil
 	}
+
+	dbName := config.Config.GetString(AccountSourceDBCfg)
+	collName := config.Config.GetString(AccountSourceCollectionCfg)
+	collection := mongoClient.Client.Database(dbName).Collection(collName)
+
+	repo := &MongoAccountSourceRepository{
+		collection: collection,
+	}
+
+	// Ensure indexes are created
+	if err := repo.EnsureIndexes(); err != nil {
+		log.WithError(err).Error("Failed to create indexes for account_sources collection")
+	}
+
+	return repo
+}
+
+// EnsureIndexes creates the necessary indexes for the account_sources collection
+func (r *MongoAccountSourceRepository) EnsureIndexes() error {
+	return r.CreateIndexes()
 }
 
 // GetAccountSources returns all sources for an account
