@@ -75,7 +75,7 @@ var _ = Describe("AccountSourceService", func() {
 
 	BeforeEach(func() {
 		repo = newMockAccountSourceRepository()
-		service = NewAccountSourceService(repo, nil) // nil drive client must be tolerated
+		service = NewAccountSourceService(repo, nil, nil) // nil drive client and sources must be tolerated
 	})
 
 	Describe("CreateAccountSource", func() {

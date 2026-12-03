@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/ottenwbe/recipes-manager/models"
 )
 
 var _ = Describe("SourceClient", func() {
@@ -32,17 +33,25 @@ var _ = Describe("SourceClient", func() {
 	Context("Marshalling", func() {
 		It("of a SourceDescription to json is possible", func() {
 
-			id := uuid.New()
-			meta := NewSourceDescription(SourceID(id), "name", "test", nil)
-			bs, _ := id.MarshalBinary()
-			// Note: AccountID field is now included in SourceDescription, omitempty means it won't appear if zero
-			expected := fmt.Sprintf("{\"id\":%v,\"name\":\"name\",\"connected\":true,\"version\":\"test\"}", CBytes(bs))
+			meta := NewInvalidSourceDescription()
+			bs, _ := uuid.Nil.MarshalBinary()
+			// AccountID is a pointer with omitempty — omitted when nil
+			expected := fmt.Sprintf("{\"id\":%v,\"name\":\"invalid\",\"connected\":true,\"version\":\"0.0.0\"}", CBytes(bs))
 
 			b, err := json.Marshal(meta)
 
 			Expect(err).To(BeNil())
-			// The AccountID field will be omitted if it's zero value (empty string for uuid.UUID)
 			Expect(string(b)).To(Equal(expected))
+		})
+
+		It("of an account SourceDescription includes the account id", func() {
+			id := uuid.New()
+			acc := models.AccID(uuid.New())
+			meta := NewAccountSourceDescription(SourceID(id), "name", "test", acc)
+
+			b, err := json.Marshal(meta)
+			Expect(err).To(BeNil())
+			Expect(string(b)).To(ContainSubstring("\"accountId\""))
 		})
 	})
 

@@ -63,17 +63,20 @@ type DefaultAccountSourceService struct {
 	oAuthConfig   *oauth2.Config
 	encryptionKey []byte // For encrypting OAuth tokens
 	driveClient   *DriveClient
+	sources       Sources // registry of per-account source clients (used by sync)
 }
 
 // NewAccountSourceService creates a new AccountSourceService
 func NewAccountSourceService(
 	repository AccountSourceRepository,
 	driveClient *DriveClient,
+	sources Sources,
 ) *DefaultAccountSourceService {
 	return &DefaultAccountSourceService{
 		repository:  repository,
 		driveClient: driveClient,
-		// encryptionKey and oAuthConfig will be set separately
+		sources:     sources,
+		// encryptionKey and oAuthConfig are optional extras
 	}
 }
 
@@ -150,6 +153,12 @@ func (s *DefaultAccountSourceService) DeleteAccountSource(accountID models.AccID
 	if err := s.repository.DeleteAccountSource(accountID, sourceID); err != nil {
 		return err
 	}
+	// Remove the client from the per-account registry
+	if s.sources != nil {
+		if sid, err := SourceIDFromString(sourceID); err == nil {
+			_ = s.sources.RemoveByAccount(accountID, sid) // best effort
+		}
+	}
 	// Best effort: revoke the provider token and drop the cached connection
 	if s.driveClient != nil {
 		if err := s.driveClient.DisconnectAccount(accountID); err != nil {
@@ -218,7 +227,7 @@ func (s *DefaultAccountSourceService) StartOAuthFlow(accountID models.AccID, sou
 	return authURL, nil
 }
 
-// CompleteOAuthFlow completes the OAuth flow and stores tokens
+// CompleteOAuthFlow completes the OAuth flow and stores tokens (encrypted)
 func (s *DefaultAccountSourceService) CompleteOAuthFlow(accountID models.AccID, sourceID string, code string) error {
 	// Get the account source
 	accountSource, err := s.repository.GetAccountSource(accountID, sourceID)
@@ -229,12 +238,29 @@ func (s *DefaultAccountSourceService) CompleteOAuthFlow(accountID models.AccID, 
 		return errors.New("account source not found")
 	}
 
-	// Use DriveClient to complete OAuth flow
-	// This will store the token in the DriveClient's account-specific storage
-	// In the future, we'll encrypt and store it in the AccountSource.Config
+	// Use DriveClient to complete OAuth flow — stores the token encrypted
+	// in the DriveClient's account-specific storage
+	if s.driveClient == nil {
+		return errors.New("no drive client configured (drive.enabled=false)")
+	}
 	err = s.driveClient.ConnectOAuthForAccount(accountID, code)
 	if err != nil {
 		return err
+	}
+
+	// Register the connected client in the per-account source registry so the
+	// sync service can resolve it via ClientByAccount
+	if s.sources != nil {
+		sid, sidErr := SourceIDFromString(sourceID)
+		if sidErr != nil {
+			return sidErr
+		}
+		if err := s.sources.AddForAccount(
+			NewAccountSourceDescription(sid, accountSource.Name, s.driveClient.Version(), accountID),
+			s.driveClient, accountID,
+		); err != nil {
+			return err
+		}
 	}
 
 	// Update the account source to mark it as connected

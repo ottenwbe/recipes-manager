@@ -225,25 +225,6 @@ const (
 	SyncStatusError SourceSyncStatus = "error"
 )
 
-// Source represents an external recipe source configuration
-type Source struct {
-	// ID is the unique identifier for this source
-	ID string `json:"id" bson:"_id"`
-
-	// Type is the type of source
-	Type SourceType `json:"type" bson:"type"`
-
-	// Name is a display name for this source
-	Name string `json:"name" bson:"name"`
-
-	// IsGlobal indicates if this is a global (system-wide) source
-	// If false, this source is only accessible via AccountSource mappings
-	IsGlobal bool `json:"isGlobal" bson:"isGlobal"`
-
-	// CreatedAt is when the source was created
-	CreatedAt time.Time `json:"createdAt" bson:"createdAt"`
-}
-
 // AccountSource represents a user's connection to an external recipe source
 type AccountSource struct {
 	// ID is the unique identifier for this account-source mapping

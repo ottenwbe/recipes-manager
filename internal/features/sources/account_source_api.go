@@ -20,7 +20,6 @@ import (
 type AccountSourceAPI struct {
 	accountSourceService AccountSourceService
 	syncService          SyncAccountSource
-	sources              Sources
 	recipes              recipes.RecipeDB
 }
 
@@ -29,13 +28,11 @@ func AddAccountSourcesAPIToHandler(
 	handler server.Handler,
 	accountSourceService AccountSourceService,
 	syncService SyncAccountSource,
-	sources Sources,
 	recipes recipes.RecipeDB,
 ) {
 	api := &AccountSourceAPI{
 		accountSourceService: accountSourceService,
 		syncService:          syncService,
-		sources:              sources,
 		recipes:              recipes,
 	}
 	api.PrepareAPI(handler)
@@ -663,18 +660,6 @@ func (a *AccountSourceAPI) oauthCallback(c *server.APICallContext) {
 	} else {
 		c.String(http.StatusOK, "Connected successfully")
 	}
-}
-
-// getSourceClientForType returns the appropriate source client for a given source type
-func (a *AccountSourceAPI) getSourceClientForType(sourceType models.SourceType) (SourceClient, error) {
-	// For now, we only support Google Drive
-	if sourceType == models.GoogleDriveSource {
-		// Try to get the DriveClient from sources
-		// For Google Drive, return the DriveClient
-		// In a full implementation, we'd look up the source by type
-		return OpenNewGoogleDriveConnection(), nil
-	}
-	return nil, errors.New("unsupported source type: " + string(sourceType))
 }
 
 // Request/Response types

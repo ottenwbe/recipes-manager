@@ -24,7 +24,7 @@ The existing `sources` package will be extended to support both:
 **Benefits of this approach:**
 - Single package to maintain
 - Clean migration path
-- Backward compatible with existing global sources
+- The old global source flow was removed — per-account sources only
 - Leverages existing code (`DriveClient`, the `...ForAccount` client methods, `auth.States`)
 
 ### 🎯 Goals
@@ -77,7 +77,7 @@ The existing `sources` package will be extended to support both:
 
 **Note**: This design describes a generic multi-source architecture, but **Phase 1 implementation is limited to Google Drive only**. All examples and code snippets will focus on Google Drive, while the architecture supports future expansion to other source types.
 
-**Implementation Strategy**: Extend the existing `internal/features/sources` package to support account-specific sources while maintaining backward compatibility with global sources.
+**Implementation Strategy**: Extend the existing `internal/features/sources` package for account-specific sources. The old global source flow (global endpoints, full-scope Drive connection, plaintext token file) has been removed — per-account connections only.
 
 ### **1. Data Model Changes**
 
@@ -149,30 +149,11 @@ const (
 )
 ```
 
-#### **Source Model Extension** (`models/models.go`)
+#### **Source Model** (`models/models.go`) — REMOVED
 
-Extend the existing `Source` model to support account-specific features:
-
-```go
-// Source represents an external recipe source configuration
-type Source struct {
-	// ID is the unique identifier for this source
-	ID string `json:"id" bson:"_id"`
-	
-	// Type is the type of source
-	Type SourceType `json:"type" bson:"type"`
-	
-	// Name is a display name for this source
-	Name string `json:"name" bson:"name"`
-	
-	// IsGlobal indicates if this is a global (system-wide) source
-	// If false, this source is only accessible via AccountSource mappings
-	IsGlobal bool `json:"isGlobal" bson:"isGlobal"`
-	
-	// CreatedAt is when the source was created
-	CreatedAt time.Time `json:"createdAt" bson:"createdAt"`
-}
-```
+The old global `Source` model (with `IsGlobal`) was removed together with the
+global source flow. Only `AccountSource` (per-account connection) remains —
+see §1 above.
 
 ---
 
@@ -311,8 +292,8 @@ Response (202):
 ```
 PATCH /api/v1/accounts/me/sources/{sourceId}/recipes
 
-// This replaces the existing PATCH /api/v1/sources/{source}/recipes
-// Now it only imports recipes for the authenticated account's source
+// Imports recipes for the authenticated account's source only
+// (the old global PATCH /api/v1/sources/{source}/recipes was removed)
 ```
 
 **Export to Source:**
@@ -334,11 +315,14 @@ POST /api/v1/accounts/me/sources/{sourceId}/recipes
 Per the implementation approach above, there is **no new `account_sources` package** — everything lives in the existing `sources` feature package:
 ```
 internal/features/sources/
-├── account_source.go        # AccountSource model + repository interface
+├── account_source.go        # AccountSource repository interface
 ├── account_source_db.go     # MongoDB repository (account_sources collection)
-├── source_api.go            # + account-source endpoints (see §3)
-├── oauth handlers           # + per-account OAuth callback handling
-└── sync logic               # + account-scoped sync (see §7)
+├── account_source_api.go    # account-source endpoints (see §3; old global source_api.go removed)
+├── account_source_service.go# AccountSourceService implementation
+├── account_source_middleware.go # ownership (IDOR) middleware
+├── sync_service.go          # account-scoped sync (see §7)
+├── drive_client.go          # per-account Drive client only (global flow removed)
+└── token_store.go           # AES-256-GCM encrypted per-account token files
 ```
 
 **AccountSourceService Interface:**
@@ -380,28 +364,12 @@ type AccountSourceService interface {
 }
 ```
 
-#### **Source Service Modifications** (`internal/features/sources/`)
+#### **Source Repository** (`internal/features/sources/repository.go`)
 
-Modify the existing source service to support account-specific operations:
-
-```go
-// SourceService now accepts an optional account context
-type SourceService interface {
-	// Existing methods for global sources
-	ListSources() []Source
-	GetSource(id string) *Source
-	
-	// New methods that support account filtering
-	ListSourcesForAccount(accountID models.AccID) ([]Source, error)
-	GetSourceForAccount(accountID models.AccID, sourceID string) (*Source, error)
-	
-	// Sync methods with account context
-	SyncSourceForAccount(accountID models.AccID, sourceID string) error
-	
-	// OAuth callback handler with account context
-	HandleOAuthCallbackForAccount(accountID models.AccID, sourceID string, code string) error
-}
-```
+The `Sources` repository is account-scoped only (the global methods were
+removed): `ListByAccount` / `AddForAccount` / `RemoveByAccount` /
+`ClientByAccount` / `DescriptionByAccount` / `GetAccountID`, backed by a
+per-account map so identical source IDs in different accounts never collide.
 
 ---
 
@@ -618,10 +586,10 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 
 ### **Phase 1: Data Model & Database (Google Drive Only)**
 - [x] Add `AccountSource` model to `models/models.go`
-- [x] Extend `Source` model with `IsGlobal` field
+- [x] ~~Extend `Source` model with `IsGlobal` field~~ (removed with the global flow; only `AccountSource` remains)
 - [x] Create `account_sources` collection in MongoDB
 - [x] Add indexes for `account_sources` collection
-- [x] Create migration script for existing data (`cmd/migrateaccountsources`, `make migrate-account-sources`)
+- [x] ~~Migration script~~ (removed with the global flow — users reconnect via the per-account OAuth flow)
 
 ### **Phase 2: Service Layer**
 - [x] Service interface + implementation in the existing `sources` package (per the decision above, no separate `account_sources` package): `AccountSourceService` in `account_source_service.go`
@@ -658,7 +626,7 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 ### **Phase 7: Documentation**
 - [x] Update API documentation (Swagger annotations + regenerated `docs/`, README endpoint tables)
 - [ ] Update user documentation
-- [x] Add migration guide (`make migrate-account-sources`)
+- [x] Migration notes in the Backward Compatibility section (global tokens are not migrated)
 
 ---
 
@@ -739,21 +707,23 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 
 ## **📊 Backward Compatibility**
 
-### **Existing Global Sources**
-- Global sources continue to work as before
-- The `IsGlobal` flag distinguishes them from account-specific sources
-- Existing endpoints remain functional
+### **Existing Global Sources — REMOVED**
+- The old global source flow (global `/api/v1/sources...` endpoints, global Drive
+  connection with full `drive.DriveScope`, plaintext `token-<id>.json`) was
+  **removed**; only per-account sources remain.
+- The `models.Source`/`IsGlobal` model and `cmd/migrateaccountsources` were removed
+  with it. Existing global Drive tokens are not migrated — users reconnect through
+  the per-account OAuth flow (`POST /api/v1/accounts/me/sources`).
+- **Breaking change**: clients (incl. the UI) must use `/api/v1/accounts/me/sources...`.
 
 ### **Migration Strategy**
-1. Add new fields to existing models
-2. Create new collections for account-specific data
-3. Update existing endpoints to support both global and account-specific modes
-4. Gradually migrate users to the new system
+1. New `account_sources` collection + indexes
+2. All source connections are per-account from the start (no gradual migration needed)
+3. Recipes imported from account sources are owned by the importing account
 
 ### **API Compatibility**
-- New endpoints are additive
-- Existing endpoints continue to work
-- Deprecate old endpoints gradually
+- Account source endpoints are the only source endpoints
+- All other APIs (recipes, auth) unchanged
 
 ---
 
@@ -777,7 +747,6 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 - Collect feedback
 
 ### **Step 4: Migration**
-- Migrate existing global sources if needed
 - Help users connect their personal sources
 - Deprecate old global source system if desired
 
@@ -826,7 +795,7 @@ func (s *SyncService) syncFromSource(source *sources.Source, accountSource *Acco
 - [~] Export to account sources: API ready, returns 501 for read-only Drive (see open question 7)
 - [x] Sync operations work correctly (manual trigger, overlap guard, rate limit, status tracking)
 - [x] Users cannot access other users' sources (middleware + account-scoped lookups, 403 on mismatch)
-- [x] Existing global sources continue to work
+- [x] ~~Existing global sources continue to work~~ (global flow removed — breaking change, see Backward Compatibility)
 - [x] All tests pass
 - [x] Documentation is updated
 

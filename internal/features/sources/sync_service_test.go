@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/models"
-	"golang.org/x/oauth2"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -75,23 +74,19 @@ func newFakeSourceClient() *fakeSourceClient {
 	return &fakeSourceClient{recipesForAccount: make(map[models.AccID]*fakeRecipes)}
 }
 
-func (f *fakeSourceClient) ConnectOAuth(code string) error { return nil }
 func (f *fakeSourceClient) ConnectOAuthForAccount(accountID models.AccID, code string) error {
 	return nil
 }
-func (f *fakeSourceClient) Connected() bool { return true }
 func (f *fakeSourceClient) ConnectedForAccount(accountID models.AccID) bool {
 	_, ok := f.recipesForAccount[accountID]
 	return ok
 }
-func (f *fakeSourceClient) Recipes() recipes.Recipes { return nil }
 func (f *fakeSourceClient) RecipesForAccount(accountID models.AccID) recipes.Recipes {
 	if r, ok := f.recipesForAccount[accountID]; ok {
 		return r
 	}
 	return nil
 }
-func (f *fakeSourceClient) OAuthLoginConfig() (*oauth2.Config, error) { return &oauth2.Config{}, nil }
 func (f *fakeSourceClient) DisconnectAccount(accountID models.AccID) error {
 	delete(f.recipesForAccount, accountID)
 	return nil
@@ -224,7 +219,7 @@ var _ = Describe("SyncService", func() {
 
 		sid, err := SourceIDFromString(srcID)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(sources.AddForAccount(NewSourceDescription(sid, "drive", "0.1.0", nil), client, accID)).To(Succeed())
+		Expect(sources.AddForAccount(NewAccountSourceDescription(sid, "drive", "0.1.0", accID), client, accID)).To(Succeed())
 	})
 
 	It("syncs recipes, assigns ownership to the account and returns the count", func() {

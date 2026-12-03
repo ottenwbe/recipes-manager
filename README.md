@@ -308,14 +308,12 @@ Recipes-manager provides a RESTful API organized under the `/api/v1/` base path,
 | GET | `/api/v1/recipes/:recipe/pictures` | List all pictures for a recipe | Optional (public read) |
 | GET | `/api/v1/recipes/:recipe/pictures/:name` | Get a specific recipe picture | Optional (public read) |
 
-#### **Sources API** (`/api/v1/sources`)
+#### **Sources API** (`/api/v1/sources`) — REMOVED
 
-| Method | Endpoint | Description | Authentication |
-|--------|----------|-------------|----------------|
-| GET | `/api/v1/sources` | List all configured sources | Optional |
-| GET | `/api/v1/sources/:source/oauth` | OAuth callback handler | Required |
-| GET | `/api/v1/sources/:source/connect` | Initiate OAuth flow for a source | Required |
-| PATCH | `/api/v1/sources/:source/recipes` | Synchronize recipes from a source | Required |
+The old global (system-wide) source endpoints were removed; only the per-account
+Account Sources API below remains. Existing global Drive tokens (`token-<id>.json`)
+are no longer used — users reconnect via `POST /api/v1/accounts/me/sources`.
+The UI must use the Account Sources API (see `recipes-manager-ui/src/api/`).
 
 #### **Account Sources API** (`/api/v1/accounts/me/sources`)
 

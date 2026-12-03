@@ -149,24 +149,6 @@ definitions:
       status:
         type: string
     type: object
-  sources.SourceOAuthConnectResponse:
-    properties:
-      id:
-        type: string
-      oAuthURL:
-        type: string
-    type: object
-  sources.SourceResponse:
-    properties:
-      connected:
-        type: boolean
-      id:
-        type: string
-      name:
-        type: string
-      version:
-        type: string
-    type: object
   sources.SyncResponse:
     properties:
       message:
@@ -975,76 +957,6 @@ paths:
       summary: Get a picture of a recipe
       tags:
       - Recipes
-  /sources:
-    get:
-      description: List sources
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              $ref: '#/definitions/sources.SourceResponse'
-            type: object
-      summary: List sources
-      tags:
-      - Sources
-  /sources/{source}/connect:
-    get:
-      description: Trigger the oauth process
-      parameters:
-      - description: Source ID
-        in: path
-        name: source
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/sources.SourceOAuthConnectResponse'
-      summary: Trigger the oauth process
-      tags:
-      - Sources
-  /sources/{source}/oauth:
-    get:
-      description: Handles Tokens. Typically not directly called.
-      parameters:
-      - description: Source ID
-        in: path
-        name: source
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "302":
-          description: Found
-          schema:
-            type: string
-      summary: Handles Tokens
-      tags:
-      - Sources
-  /sources/{source}/recipes:
-    patch:
-      description: Download recipes from a source
-      parameters:
-      - description: Source ID
-        in: path
-        name: source
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-      summary: Download Recipes from a Source
-      tags:
-      - Sources
   /version:
     get:
       description: Get the current version

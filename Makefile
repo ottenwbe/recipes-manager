@@ -125,10 +125,6 @@ smoke-test: ; $(info $(M) running smoke test…) @ ## Run smoke tests
 migrate-owners: ; $(info $(M) assigning owners to legacy recipes…) @ ## Assign a system account as owner of recipes without one
 	@$(GO) run ./cmd/migrateowners
 
-.PHONY: migrate-account-sources
-migrate-account-sources: ; $(info $(M) migrating sources to account-specific model…) @ ## Migrate global sources to account-specific model
-	@$(GO) run ./cmd/migrateaccountsources
-
 # Misc
 
 .PHONY: docker-arm

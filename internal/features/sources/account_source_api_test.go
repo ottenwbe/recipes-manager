@@ -24,7 +24,6 @@ var _ = Describe("Account Source API", func() {
 	var (
 		mockService     *MockAccountSourceService
 		mockSyncService *MockSyncService
-		mockSources     Sources
 		mockRecipes     recipes.RecipeDB
 		acc             *models.Account
 		newAPIHandler   func(middleware ...gin.HandlerFunc) http.Handler
@@ -33,7 +32,6 @@ var _ = Describe("Account Source API", func() {
 	BeforeEach(func() {
 		mockService = NewMockAccountSourceService()
 		mockSyncService = NewMockSyncService()
-		mockSources = NewSources()
 		mockRecipes = nil // Can be mocked if needed
 		acc = &models.Account{ID: models.AccID(uuid.New())}
 
@@ -42,7 +40,6 @@ var _ = Describe("Account Source API", func() {
 			api := &AccountSourceAPI{
 				accountSourceService: mockService,
 				syncService:          mockSyncService,
-				sources:              mockSources,
 				recipes:              mockRecipes,
 			}
 			api.PrepareAPI(handler)
