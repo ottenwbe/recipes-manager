@@ -482,7 +482,10 @@ if err != nil || accountSource == nil {
 1. **Model**: `Recipe.Owner` field (type `AccID`)
 2. **Database**: Index on `owner` field (sparse, non-unique)
 3. **API**: Owner verification in PUT/DELETE handlers
-4. **Migration**: `cmd/migrateowners/` assigns system account to legacy recipes
+
+**Data contract**: This deployment supports clean installs only. Recipe creation
+assigns an owner; any future seed/import process must also set `owner` explicitly.
+No legacy recipe backfill command is provided.
 
 **Flow**:
 ```
