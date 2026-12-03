@@ -91,8 +91,8 @@ func (a *AuthKeyCloakAPI) getAuthStatus() func(c *server.APICallContext) {
 			token, err := auth.GetTokenFromCookie(c, a.provider, a.keyCloakConfig)
 			if err == nil {
 				if idTokenClaim, err := auth.GetClaims(a.provider, a.keyCloakConfig, token); err == nil {
-					if idTokenClaim.Email != "" {
-						if _, err := a.repo.FindAccount(idTokenClaim.Email); err == nil {
+					if idTokenClaim.Email != "" && idTokenClaim.EmailVerified && idTokenClaim.Issuer != "" && idTokenClaim.Subject != "" {
+						if _, err := a.repo.FindAccountByIdentity(idTokenClaim.Issuer, idTokenClaim.Subject); err == nil {
 							authenticated = true
 						}
 					}
@@ -118,22 +118,21 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 		log.Info("Return Auth response")
 
 		state := c.Query("state")
-		sessionState := c.Query("session_state")
 		code := c.Query("code")
 
-		log.WithField("state", state).
-			WithField("session", sessionState).
-			Info("code")
+		if !auth.HasOAuthStateCookie(c.Request, state) {
+			c.Redirect(http.StatusBadRequest, "/401")
+			return
+		}
+		auth.ClearOAuthStateCookie(c.Writer, state)
 
 		if currentState := auth.States.FindAndDelete(state); currentState != nil {
 
-			token, err := getTokenFromKeyCloak(keyCloakConfig, code)
+			token, err := getTokenFromKeyCloak(keyCloakConfig, code, currentState.PKCEVerifier)
 			if err != nil {
 				c.Redirect(http.StatusUnauthorized, "/401")
 				return
 			}
-
-			auth.WriteTokenToCookie(c.Writer, keyCloakConfig, provider, token)
 
 			idTokenClaim, err := auth.GetClaims(provider, keyCloakConfig, token)
 			if err != nil {
@@ -141,10 +140,16 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 				c.Redirect(http.StatusUnauthorized, "/401")
 				return
 			}
+			if idTokenClaim.Email == "" || !idTokenClaim.EmailVerified || idTokenClaim.Issuer == "" || idTokenClaim.Subject == "" {
+				c.Redirect(http.StatusUnauthorized, "/401")
+				return
+			}
+
+			auth.WriteTokenToCookie(c.Writer, keyCloakConfig, provider, token)
 
 			a.tryStoreAccountIfSignup(idTokenClaim, currentState)
 
-			if _, err := a.repo.FindAccount(idTokenClaim.Email); err == nil {
+			if _, err := a.repo.FindAccountByIdentity(idTokenClaim.Issuer, idTokenClaim.Subject); err == nil {
 				c.Redirect(http.StatusFound, "/")
 			} else {
 				c.Redirect(http.StatusNotFound, "/401")
@@ -161,15 +166,15 @@ func (a *AuthKeyCloakAPI) tryStoreAccountIfSignup(idTokenClaim *auth.IDTokenClai
 	log.Infof("Signup request %v", currentState.Signup)
 
 	if currentState.Signup {
-		_, err := a.repo.NewAccount(idTokenClaim.Email, models.KEYCLOAK)
+		_, err := a.repo.NewAccountWithIdentity(idTokenClaim.Email, idTokenClaim.Issuer, idTokenClaim.Subject, models.KEYCLOAK)
 		if err != nil {
 			log.Error("Account was already saved", err)
 		}
 	}
 }
 
-func getTokenFromKeyCloak(keyCloakConfig *oauth2.Config, code string) (*auth.Token, error) {
-	token, err := keyCloakConfig.Exchange(context.Background(), code)
+func getTokenFromKeyCloak(keyCloakConfig *oauth2.Config, code string, verifier string) (*auth.Token, error) {
+	token, err := keyCloakConfig.Exchange(context.Background(), code, oauth2.VerifierOption(verifier))
 	if err != nil {
 		log.Error(err)
 		return nil, err
@@ -199,24 +204,26 @@ func getTokenFromKeyCloak(keyCloakConfig *oauth2.Config, code string) (*auth.Tok
 // @Router /auth/keycloak/token [get]
 func (a *AuthKeyCloakAPI) getKeyCloakToken(keyCloakConfig *oauth2.Config, provider *oidc.Provider) func(c *server.APICallContext) {
 	return func(c *server.APICallContext) {
-
-		if token, err := auth.GetTokenFromCookie(c, provider, keyCloakConfig); err != nil {
+		token, err := auth.GetTokenFromCookie(c, provider, keyCloakConfig)
+		if err != nil {
 			c.String(http.StatusNotFound, "you have to login first")
-		} else {
-			idTokenClaim, err := auth.GetClaims(provider, keyCloakConfig, token)
-			if err != nil {
-				log.Error("Token Claims Not Found", err)
-				c.String(http.StatusNotFound, "try and login or signup again")
-			} else {
-				if _, err := a.repo.FindAccount(idTokenClaim.Email); err == nil {
-					log.Debug("Token Reused")
-					c.JSON(http.StatusOK, token)
-				} else {
-					log.Error("Token Could Not Be Reused", err)
-					c.String(http.StatusNotFound, "you have to signup first")
-				}
-			}
+			return
 		}
+
+		idTokenClaim, err := auth.GetClaims(provider, keyCloakConfig, token)
+		if err != nil || !idTokenClaim.EmailVerified || idTokenClaim.Issuer == "" || idTokenClaim.Subject == "" {
+			c.String(http.StatusNotFound, "try and login or signup again")
+			return
+		}
+
+		if _, err := a.repo.FindAccountByIdentity(idTokenClaim.Issuer, idTokenClaim.Subject); err != nil {
+			log.WithError(err).Error("Token Could Not Be Reused")
+			c.String(http.StatusNotFound, "you have to signup first")
+			return
+		}
+
+		log.Debug("Token Reused")
+		c.JSON(http.StatusOK, token)
 	}
 }
 
@@ -233,10 +240,20 @@ func (*AuthKeyCloakAPI) getKeyCloakLogin(keyCloakConfig *oauth2.Config) func(c *
 		signup := c.Query("signup")
 		url := c.Query("returnTo")
 
+		verifier := oauth2.GenerateVerifier()
 		state := auth.States.CreateState(url, signup == "true")
+		if state == nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		state.PKCEVerifier = verifier
+		if !auth.SetOAuthStateCookie(c.Writer, state.StateString) {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
 
-		authCodeURL := keyCloakConfig.AuthCodeURL(state.StateString)
-		log.Debugf("Open %s\n", authCodeURL)
+		authCodeURL := keyCloakConfig.AuthCodeURL(state.StateString, oauth2.S256ChallengeOption(verifier))
+		log.Debug("Starting Keycloak authorization flow")
 
 		c.Redirect(http.StatusFound, authCodeURL)
 	}

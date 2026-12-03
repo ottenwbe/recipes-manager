@@ -82,6 +82,7 @@ source:
 # ==========================================
 drive:
   enabled: false                      # Enable/disable Google Drive integration
+  tokenEncryptionKey: ""              # Required when Drive is enabled; use a high-entropy secret
   connection:
     secret:
       file: ""                        # Path to Google Drive API secret/credentials file
@@ -99,6 +100,9 @@ keycloak:
   clientID: ""                        # OAuth2 Client ID
   clientSecret: ""                    # OAuth2 Client Secret
   host: ""                            # Keycloak realm host name
+
+security:
+  allowUnauthenticatedWrites: false   # Set true only for isolated development environments
 ```
 
 ### Configuration Parameters Reference
@@ -113,6 +117,7 @@ keycloak:
 | `log.level` | string | `info` | No | Logging level: debug, info, warning, error |
 | `source.redirect` | string | `http://localhost:8080/#!/src` | No | OAuth redirect URL after source authentication |
 | `drive.enabled` | boolean | `false` | No | Enable Google Drive recipe import |
+| `drive.tokenEncryptionKey` | string | - | Conditional* | High-entropy secret used to encrypt per-account OAuth tokens at rest; required when Drive is enabled |
 | `drive.connection.secret.file` | string | - | Conditional* | Path to Google Drive credentials JSON file |
 | `drive.recipes.folder` | string | - | Conditional* | Google Drive folder name containing recipes |
 | `drive.recipes.ingredients` | string | `Ingredients` | No | Section header for ingredients in Drive files |
@@ -122,6 +127,7 @@ keycloak:
 | `keycloak.clientID` | string | - | Conditional* | OAuth2 Client ID |
 | `keycloak.clientSecret` | string | - | Conditional* | OAuth2 Client Secret |
 | `keycloak.host` | string | - | Conditional* | Keycloak realm host |
+| `security.allowUnauthenticatedWrites` | boolean | `false` | No | Explicitly allow unauthenticated recipe writes; development only |
 
 *Conditional: Required only if the feature is enabled (e.g., if `drive.enabled: true`)
 
@@ -136,6 +142,7 @@ All configuration parameters can be set via environment variables by:
 - `recipeDB.host` → `RECIPES_MANAGER_RECIPEDB_HOST`
 - `html.address` → `RECIPES_MANAGER_HTML_ADDRESS`
 - `keycloak.clientSecret` → `RECIPES_MANAGER_KEYCLOAK_CLIENTSECRET`
+- `drive.tokenEncryptionKey` → `RECIPES_MANAGER_DRIVE_TOKENENCRYPTIONKEY`
 - `drive.recipes.folder` → `RECIPES_MANAGER_DRIVE_RECIPES_FOLDER`
 
 **Example with Docker:**

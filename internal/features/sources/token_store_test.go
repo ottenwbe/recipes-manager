@@ -3,6 +3,7 @@
 package sources
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"time"
@@ -45,18 +46,18 @@ var _ = Describe("Token encryption", func() {
 			Expect(decrypted.RefreshToken).To(Equal(token.RefreshToken))
 		})
 
-		It("should use plaintext JSON when no encryption key is configured", func() {
+		It("should refuse encryption and decryption when no key is configured", func() {
 			config.Config.SetDefault(TokenEncryptionKeyCfg, "")
 
 			token := &oauth2.Token{
 				AccessToken: "plaintext-token",
 			}
 
-			encrypted, err := encryptToken(token)
-			Expect(err).ToNot(HaveOccurred())
-			decrypted, err := decryptToken(encrypted)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(decrypted.AccessToken).To(Equal(token.AccessToken))
+			_, err := encryptToken(token)
+			Expect(err).To(MatchError(errNoEncryptionKey))
+			_, err = decryptToken([]byte(`{"access_token":"plaintext-token"}`))
+			Expect(err).To(MatchError(errNoEncryptionKey))
+			Expect(ValidateTokenEncryptionKey()).To(MatchError(errNoEncryptionKey))
 		})
 	})
 
@@ -95,6 +96,29 @@ var _ = Describe("Token encryption", func() {
 			err = os.Remove(tokenFile)
 			Expect(err).ToNot(HaveOccurred())
 		})
+
+		It("should migrate a legacy plaintext token file to encrypted storage", func() {
+			tmpDir, mkdirErr := os.MkdirTemp("", "token-store-legacy-test")
+			Expect(mkdirErr).ToNot(HaveOccurred())
+			tokenFile := filepath.Join(tmpDir, "legacy-token.json")
+			legacyToken := &oauth2.Token{AccessToken: "legacy-access", RefreshToken: "legacy-refresh"}
+			legacyData, marshalErr := json.Marshal(legacyToken)
+			Expect(marshalErr).ToNot(HaveOccurred())
+			Expect(os.WriteFile(tokenFile, legacyData, 0644)).To(Succeed())
+
+			readToken, err := readTokenFile(tokenFile)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(readToken.AccessToken).To(Equal(legacyToken.AccessToken))
+			Expect(readToken.RefreshToken).To(Equal(legacyToken.RefreshToken))
+
+			storedData, err := os.ReadFile(tokenFile)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(storedData)).ToNot(ContainSubstring(legacyToken.AccessToken))
+			Expect(decryptToken(storedData)).Error().Should(Succeed())
+			fileInfo, err := os.Stat(tokenFile)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(fileInfo.Mode().Perm()).To(Equal(os.FileMode(0600)))
+		})
 	})
 
 	Context("encryptionKey", func() {
@@ -108,6 +132,7 @@ var _ = Describe("Token encryption", func() {
 			key := encryptionKey()
 			Expect(key).NotTo(BeNil())
 			Expect(len(key)).To(Equal(32))
+			Expect(ValidateTokenEncryptionKey()).To(Succeed())
 		})
 	})
 })

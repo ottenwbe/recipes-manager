@@ -41,19 +41,39 @@ var _ = Describe("Account DB", func() {
 	Context("can save an account", func() {
 
 		accountName := "test_create_account"
+		issuer := "https://identity.example/realm/recipes"
 
 		It("while not throwing an error", func() {
-			acc, err := mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
+			acc, err := mongoDatabase.NewAccountWithIdentity(accountName, issuer, "subject-create-success", models.KEYCLOAK)
 
 			Expect(err).To(BeNil())
 			Expect(acc.Name).To(Equal(accountName))
+			Expect(acc.OIDCIssuer).To(Equal(issuer))
 		})
 
-		It("cannot create an entry twice", func() {
-			_, _ = mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
-			_, err = mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
+		It("rejects duplicate issuer and subject pairs", func() {
+			subject := "subject-create-duplicate"
+			_, err := mongoDatabase.NewAccountWithIdentity(accountName, issuer, subject, models.KEYCLOAK)
+			Expect(err).To(BeNil())
+
+			_, err = mongoDatabase.NewAccountWithIdentity(accountName, issuer, subject, models.KEYCLOAK)
 
 			Expect(err).ToNot(BeNil())
+		})
+
+		It("allows the same email for different OIDC identities", func() {
+			first, err := mongoDatabase.NewAccountWithIdentity(accountName, issuer, "subject-one", models.KEYCLOAK)
+			Expect(err).To(BeNil())
+			second, err := mongoDatabase.NewAccountWithIdentity(accountName, "https://other.example/realm", "subject-two", models.KEYCLOAK)
+			Expect(err).To(BeNil())
+
+			foundFirst, err := mongoDatabase.FindAccountByIdentity(first.OIDCIssuer, first.OIDCSubject)
+			Expect(err).To(BeNil())
+			foundSecond, err := mongoDatabase.FindAccountByIdentity(second.OIDCIssuer, second.OIDCSubject)
+			Expect(err).To(BeNil())
+			Expect(foundFirst.ID).To(Equal(first.ID))
+			Expect(foundSecond.ID).To(Equal(second.ID))
+			Expect(foundFirst.ID).ToNot(Equal(foundSecond.ID))
 		})
 	})
 
@@ -62,11 +82,11 @@ var _ = Describe("Account DB", func() {
 		accountName := "test_find_acc"
 
 		It("that has been stored beforehand", func() {
-			a, _ := mongoDatabase.NewAccount(accountName, models.KEYCLOAK)
+			a, _ := mongoDatabase.NewAccountWithIdentity(accountName, "https://identity.example/realm/recipes", "subject-find", models.KEYCLOAK)
 
 			logrus.Info(json.Marshal(a))
 
-			bAcc, err := mongoDatabase.FindAccount(accountName)
+			bAcc, err := mongoDatabase.FindAccountByIdentity(a.OIDCIssuer, a.OIDCSubject)
 
 			Expect(err).To(BeNil())
 			Expect(bAcc.Name).To(Equal(accountName))

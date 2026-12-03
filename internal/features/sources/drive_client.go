@@ -407,9 +407,6 @@ func (c *DriveClient) tokenFileForAccount(accountID models.AccID) string {
 func (c *DriveClient) saveTokenForAccount(accountID models.AccID, token *oauth2.Token) error {
 	file := c.tokenFileForAccount(accountID)
 	log.Debugf("Saving credential file for account %s to: %s\n", uuid.UUID(accountID).String(), file)
-	if encryptionKey() == nil {
-		log.Warn("drive.tokenEncryptionKey is not set — writing per-account Drive token UNENCRYPTED (dev only)")
-	}
 	return saveEncryptedTokenFile(file, token)
 }
 

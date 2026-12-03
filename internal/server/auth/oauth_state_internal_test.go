@@ -3,6 +3,8 @@
 package auth
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"github.com/google/uuid"
@@ -132,6 +134,33 @@ var _ = Describe("OAuth State", func() {
 
 			// The state map should not exceed MaxStates
 			Expect(len(States.m)).To(BeNumerically("<=", MaxStates))
+		})
+	})
+
+	Describe("OAuth state cookie", func() {
+		It("binds the state cookie to the initiating browser", func() {
+			state := "0123456789abcdef0123456789abcdef"
+			writer := httptest.NewRecorder()
+			Expect(SetOAuthStateCookie(writer, state)).To(BeTrue())
+
+			cookies := writer.Result().Cookies()
+			Expect(cookies).To(HaveLen(1))
+			Expect(cookies[0].Name).To(Equal(OAuthStateCookiePrefix + state))
+			Expect(cookies[0].Value).To(Equal(state))
+			Expect(cookies[0].HttpOnly).To(BeTrue())
+			Expect(cookies[0].Secure).To(BeTrue())
+			Expect(cookies[0].SameSite).To(Equal(http.SameSiteLaxMode))
+
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/oauth?state="+state, nil)
+			request.AddCookie(cookies[0])
+			Expect(HasOAuthStateCookie(request, state)).To(BeTrue())
+			Expect(HasOAuthStateCookie(request, "fedcba9876543210fedcba9876543210")).To(BeFalse())
+		})
+
+		It("rejects malformed state values", func() {
+			writer := httptest.NewRecorder()
+			Expect(SetOAuthStateCookie(writer, "not-a-state")).To(BeFalse())
+			Expect(HasOAuthStateCookie(httptest.NewRequest(http.MethodGet, "/api/v1/oauth", nil), "not-a-state")).To(BeFalse())
 		})
 	})
 

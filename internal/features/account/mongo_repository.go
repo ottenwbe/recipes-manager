@@ -4,6 +4,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
@@ -30,6 +31,10 @@ const (
 	AccountDBNameCfg = "accountDB.name"
 	// AccountDBCollectionCfg is the config key for the account collection name
 	AccountDBCollectionCfg = "accountDB.collection"
+	// OIDCIssuerField is the persisted OIDC issuer field name.
+	OIDCIssuerField = "oidcIssuer"
+	// OIDCSubjectField is the persisted OIDC subject field name.
+	OIDCSubjectField = "oidcSubject"
 )
 
 // Ensure MongoAccountRepository implements AccountRepository
@@ -47,7 +52,7 @@ func NewMongoAccountRepository(database db.DB) AccountRepository {
 		DbClient: database.(*db.MongoClient),
 	}
 
-	err := repo.createTextIndex()
+	err := repo.createIndexes()
 	if err != nil {
 		logrus.Error("Error creating Index", err)
 	}
@@ -94,6 +99,21 @@ func (r *MongoAccountRepository) NewAccount(name string, t models.Type) (*models
 	return acc, nil
 }
 
+// NewAccountWithIdentity stores an account identified by a verified OIDC issuer and subject.
+func (r *MongoAccountRepository) NewAccountWithIdentity(name, issuer, subject string, t models.Type) (*models.Account, error) {
+	if issuer == "" || subject == "" {
+		return nil, errors.New("OIDC issuer and subject are required")
+	}
+	collection := r.getAccountsCollection()
+	acc := models.NewOIDCAccount(name, issuer, subject, t)
+	ctx, cancel := r.ctx()
+	defer cancel()
+	if _, err := collection.InsertOne(ctx, acc); err != nil {
+		return nil, err
+	}
+	return acc, nil
+}
+
 // FindAccount by Name
 func (r *MongoAccountRepository) FindAccount(name string) (*models.Account, error) {
 	collection := r.getAccountsCollection()
@@ -109,6 +129,22 @@ func (r *MongoAccountRepository) FindAccount(name string) (*models.Account, erro
 	return &result, nil
 }
 
+// FindAccountByIdentity returns the account matching an OIDC issuer and subject pair.
+func (r *MongoAccountRepository) FindAccountByIdentity(issuer, subject string) (*models.Account, error) {
+	collection := r.getAccountsCollection()
+	var result models.Account
+	ctx, cancel := r.ctx()
+	defer cancel()
+	err := collection.FindOne(ctx, bson.M{
+		OIDCIssuerField:  issuer,
+		OIDCSubjectField: subject,
+	}).Decode(&result)
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 func (r *MongoAccountRepository) getAccountsCollection() *mongo.Collection {
 	dbName := config.Config.GetString(AccountDBNameCfg)
 	collName := config.Config.GetString(AccountDBCollectionCfg)
@@ -119,18 +155,30 @@ func (*MongoAccountRepository) ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 10*time.Second)
 }
 
-func (r *MongoAccountRepository) createTextIndex() error {
-
+func (r *MongoAccountRepository) createIndexes() error {
 	c := r.getAccountsCollection()
-
-	textIndex := mongo.IndexModel{
-		Keys:    bson.D{{Key: EMAIL, Value: 1}},
-		Options: options.Index().SetUnique(true),
+	indexes := []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: EMAIL, Value: 1}},
+			Options: options.Index().SetName("account_name"),
+		},
+		{
+			Keys: bson.D{
+				{Key: OIDCIssuerField, Value: 1},
+				{Key: OIDCSubjectField, Value: 1},
+			},
+			Options: options.Index().
+				SetName("unique_oidc_identity").
+				SetUnique(true).
+				SetPartialFilterExpression(bson.M{
+					OIDCIssuerField:  bson.M{"$type": "string"},
+					OIDCSubjectField: bson.M{"$type": "string"},
+				}),
+		},
 	}
 
 	ctx, cancel := r.ctx()
 	defer cancel()
-	_, err := c.Indexes().CreateOne(ctx, textIndex)
-
+	_, err := c.Indexes().CreateMany(ctx, indexes)
 	return err
 }

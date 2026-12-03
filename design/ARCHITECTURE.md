@@ -153,12 +153,17 @@ Recipes Manager is a backend service for managing recipes with support for:
 #### Account (`models/models.go`)
 ```go
 type Account struct {
-    ID       AccID     `json:"id" bson:"id"`
-    Email    string    `json:"email" bson:"email"`
-    Name     string    `json:"name" bson:"name"`
-    CreatedAt time.Time `json:"createdAt" bson:"createdAt"`
+  ID          AccID  `json:"id" bson:"id"`
+  Name        string `json:"name" bson:"name"` // Verified email used as profile/display data
+  Type        Type   `json:"type" bson:"type"`
+  OIDCIssuer  string `json:"-" bson:"oidcIssuer,omitempty"`
+  OIDCSubject string `json:"-" bson:"oidcSubject,omitempty"`
 }
 ```
+
+OIDC accounts are identified by the compound `(OIDCIssuer, OIDCSubject)` pair;
+email is not an authentication key. A partial unique index applies only to
+records with both OIDC fields, allowing non-OIDC system accounts to omit them.
 
 #### Recipe (`models/models.go`)
 ```go

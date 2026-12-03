@@ -391,10 +391,13 @@ func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 
 // currentAccount returns the account of the authenticated user from the gin
 // context (set by the auth middleware under account.AccountContextKey).
-// When keycloak authentication is disabled, a zero account is returned so that
-// writes stay possible in dev mode; such recipes get the zero AccID as owner.
+// When keycloak authentication is disabled, writes require the explicit
+// security.allowUnauthenticatedWrites development setting.
 func currentAccount(c *server.APICallContext) (*models.Account, error) {
 	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
+		if !config.Config.GetBool(auth.AllowUnauthenticatedWritesCfg) {
+			return nil, errors.New("authentication required")
+		}
 		return &models.Account{}, nil
 	}
 	value, exists := c.Get(account.AccountContextKey)

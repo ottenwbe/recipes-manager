@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"sync"
 	"time"
 
@@ -76,7 +77,7 @@ func (m *MongoClient) connectToDB(addr string) (err error) {
 		log.Warn("MongoDB address is empty, check configuration")
 	}
 
-	log.WithField("addr", addr).Info("Connecting to DB")
+	log.WithField("addr", sanitizeMongoURI(addr)).Info("Connecting to DB")
 	m.Client, err = mongo.Connect(options.Client().ApplyURI(addr))
 	if err != nil {
 		log.WithError(err).Error("Could not create and connect MongoDB client")
@@ -89,6 +90,18 @@ func (m *MongoClient) connectToDB(addr string) (err error) {
 	}
 
 	return
+}
+
+func sanitizeMongoURI(addr string) string {
+	parsed, err := url.Parse(addr)
+	if err != nil {
+		return "<invalid MongoDB URI>"
+	}
+	parsed.User = nil
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	return parsed.String()
 }
 
 func ctx() (context.Context, context.CancelFunc) {
