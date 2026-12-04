@@ -181,6 +181,45 @@ var _ = Describe("OAuth State", func() {
 		})
 	})
 
+	Describe("SanitizeReturnURL", func() {
+		It("should allow same-origin relative paths", func() {
+			Expect(SanitizeReturnURL("/")).To(Equal("/"))
+			Expect(SanitizeReturnURL("/recipes")).To(Equal("/recipes"))
+			Expect(SanitizeReturnURL("/my-recipes?foo=bar")).To(Equal("/my-recipes?foo=bar"))
+		})
+
+		It("should allow empty string (falls back to / later)", func() {
+			Expect(SanitizeReturnURL("")).To(Equal(""))
+		})
+
+		It("should reject absolute and protocol-relative URLs not in the allowlist", func() {
+			Expect(SanitizeReturnURL("https://evil.example/phish")).To(BeEmpty())
+			Expect(SanitizeReturnURL("//evil.example")).To(BeEmpty())
+			Expect(SanitizeReturnURL("http://evil.example")).To(BeEmpty())
+		})
+
+		It("should reject backslashes and control characters", func() {
+			Expect(SanitizeReturnURL("/\\evil.example")).To(BeEmpty())
+			Expect(SanitizeReturnURL("/recipes\x00")).To(BeEmpty())
+		})
+
+		It("should allow allowlisted absolute URLs", func() {
+			Expect(SanitizeReturnURL("http://localhost:8080/#!/src")).To(Equal("http://localhost:8080/#!/src"))
+		})
+	})
+
+	Describe("CreateState", func() {
+		It("should sanitize the return URL stored in the state", func() {
+			state := States.CreateState("https://evil.example/phish", false)
+			Expect(state).ToNot(BeNil())
+			Expect(state.URL).To(BeEmpty())
+
+			state = States.CreateState("/recipes", false)
+			Expect(state).ToNot(BeNil())
+			Expect(state.URL).To(Equal("/recipes"))
+		})
+	})
+
 	Describe("newAccountSourceState", func() {
 		It("should create a state with all required fields", func() {
 			accountID := models.AccID(uuid.New())

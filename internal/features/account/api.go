@@ -126,7 +126,7 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 		code := c.Query("code")
 
 		if !auth.HasOAuthStateCookie(c.Request, state) {
-			c.Redirect(http.StatusBadRequest, "/401")
+			c.Redirect(http.StatusFound, "/401")
 			return
 		}
 		auth.ClearOAuthStateCookie(c.Writer, state)
@@ -135,33 +135,43 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 
 			token, err := getTokenFromKeyCloak(keyCloakConfig, code, currentState.PKCEVerifier)
 			if err != nil {
-				c.Redirect(http.StatusUnauthorized, "/401")
+				c.Redirect(http.StatusFound, "/401")
 				return
 			}
 
 			idTokenClaim, err := auth.GetClaims(provider, keyCloakConfig, token)
 			if err != nil {
 				log.Error("Signup error", err)
-				c.Redirect(http.StatusUnauthorized, "/401")
+				c.Redirect(http.StatusFound, "/401")
 				return
 			}
 			if idTokenClaim.Email == "" || !idTokenClaim.EmailVerified || idTokenClaim.Issuer == "" || idTokenClaim.Subject == "" {
-				c.Redirect(http.StatusUnauthorized, "/401")
+				c.Redirect(http.StatusFound, "/401")
 				return
 			}
 
 			auth.WriteTokenToCookie(c.Writer, keyCloakConfig, provider, token)
 
-			a.tryStoreAccountIfSignup(idTokenClaim, currentState)
-
-			if _, err := a.repo.FindAccountByIdentity(idTokenClaim.Issuer, idTokenClaim.Subject); err == nil {
-				c.Redirect(http.StatusFound, "/")
-			} else {
-				c.Redirect(http.StatusNotFound, "/401")
+			// Create account if it doesn't exist (first-time login)
+			if _, err := a.repo.FindAccountByIdentity(idTokenClaim.Issuer, idTokenClaim.Subject); err != nil {
+				log.Infof("Creating new account for %s from OIDC provider %s", idTokenClaim.Subject, idTokenClaim.Issuer)
+				_, err = a.repo.NewAccountWithIdentity(idTokenClaim.Email, idTokenClaim.Issuer, idTokenClaim.Subject, models.KEYCLOAK)
+				if err != nil {
+					log.Errorf("Failed to create account: %v", err)
+					c.Redirect(http.StatusFound, "/401")
+					return
+				}
 			}
+
+			// Redirect back to the original URL or to home page
+			redirectUrl := currentState.URL
+			if redirectUrl == "" {
+				redirectUrl = "/"
+			}
+			c.Redirect(http.StatusFound, redirectUrl)
 		} else {
 			log.Debug("State not found")
-			c.Redirect(http.StatusNotFound, "/401")
+			c.Redirect(http.StatusFound, "/401")
 		}
 	}
 }
