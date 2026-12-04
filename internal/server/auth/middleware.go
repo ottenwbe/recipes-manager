@@ -90,6 +90,19 @@ func NewOAuthMiddleware(
 				}
 				http.SetCookie(c.Writer, refreshCookie)
 			}
+
+			// Set the new access token in a cookie so subsequent requests use it
+			accessCookie := &http.Cookie{
+				Name:     AuthTokenCookieName,
+				Value:    newToken.AccessToken,
+				MaxAge:   12 * 60 * 60, // 12 hours
+				Path:     "/",
+				Secure:   true,
+				HttpOnly: true,
+				SameSite: http.SameSiteLaxMode,
+			}
+			http.SetCookie(c.Writer, accessCookie)
+
 			userInfo, userErr := provider.UserInfo(ctx, tokenSource)
 			if userErr != nil {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})

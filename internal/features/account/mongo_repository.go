@@ -105,7 +105,7 @@ func (r *MongoAccountRepository) NewAccountWithIdentity(name, issuer, subject st
 		return nil, errors.New("OIDC issuer and subject are required")
 	}
 	collection := r.getAccountsCollection()
-	acc := models.NewOIDCAccount(name, issuer, subject, t)
+	acc := models.NewOIDCAccount(name, "", "", issuer, subject, t)
 	ctx, cancel := r.ctx()
 	defer cancel()
 	if _, err := collection.InsertOne(ctx, acc); err != nil {
@@ -139,6 +139,19 @@ func (r *MongoAccountRepository) FindAccountByIdentity(issuer, subject string) (
 		OIDCIssuerField:  issuer,
 		OIDCSubjectField: subject,
 	}).Decode(&result)
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// GetAccountByID returns the account with the specified ID.
+func (r *MongoAccountRepository) GetAccountByID(id models.AccID) (*models.Account, error) {
+	collection := r.getAccountsCollection()
+	var result models.Account
+	ctx, cancel := r.ctx()
+	defer cancel()
+	err := collection.FindOne(ctx, bson.M{ID: id}).Decode(&result)
 	if err != nil {
 		return nil, err
 	}

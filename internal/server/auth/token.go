@@ -32,6 +32,8 @@ type IDTokenClaim struct {
 	EmailVerified bool   `json:"email_verified"`
 	Issuer        string `json:"iss"`
 	Subject       string `json:"sub"`
+	FirstName     string `json:"given_name,omitempty"`
+	LastName      string `json:"family_name,omitempty"`
 }
 
 // GetTokenFromCookie returns the token or an error
@@ -83,7 +85,7 @@ func WriteTokenToCookie(w http.ResponseWriter, oauth2Config *oauth2.Config, prov
 	accessCookie := &http.Cookie{
 		Name:     AuthTokenCookieName,
 		Value:    token.Token,
-		MaxAge:   3600,
+		MaxAge:   12 * 60 * 60, // 12 hours
 		Path:     "/",
 		Secure:   true,
 		HttpOnly: true,

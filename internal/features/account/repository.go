@@ -13,6 +13,8 @@ type AccountRepository interface {
 	FindAccount(email string) (*models.Account, error)
 	// FindAccountByIdentity finds an account by its trusted OIDC issuer and subject.
 	FindAccountByIdentity(issuer, subject string) (*models.Account, error)
+	// GetAccountByID finds an account by its ID
+	GetAccountByID(id models.AccID) (*models.Account, error)
 	// NewAccount creates a new account with the given email and type
 	NewAccount(email string, accountType models.Type) (*models.Account, error)
 	// NewAccountWithIdentity creates an account bound to an OIDC issuer and subject.

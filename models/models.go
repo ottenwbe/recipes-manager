@@ -99,6 +99,7 @@ type Recipe struct {
 	PictureLink []string      `json:"pictureLink"`
 	Servings    int8          `json:"servings"`
 	Owner       AccID         `json:"owner"`
+	OwnerName   string        `json:"ownerName,omitempty"`
 }
 
 // NewInvalidRecipe returns an empty Recipe object. The ID of the returned Recipe is InvalidRecipeID.
@@ -190,6 +191,8 @@ type Account struct {
 	Type        Type   `json:"type" bson:"type"`
 	OIDCIssuer  string `json:"-" bson:"oidcIssuer,omitempty"`
 	OIDCSubject string `json:"-" bson:"oidcSubject,omitempty"`
+	FirstName   string `json:"firstName,omitempty" bson:"firstName,omitempty"`
+	LastName    string `json:"lastName,omitempty" bson:"lastName,omitempty"`
 }
 
 // NewAccount is created with a specific name (eMail ID) and type (e.g., KEYCLOAK)
@@ -202,10 +205,16 @@ func NewAccount(name string, accountType Type) *Account {
 }
 
 // NewOIDCAccount creates an account bound to a verified OIDC issuer and subject.
-func NewOIDCAccount(name, issuer, subject string, accountType Type) *Account {
-	account := NewAccount(name, accountType)
-	account.OIDCIssuer = issuer
-	account.OIDCSubject = subject
+func NewOIDCAccount(name, firstName, lastName, issuer, subject string, accountType Type) *Account {
+	account := &Account{
+		Name:        name,
+		ID:          AccID(uuid.New()),
+		Type:        accountType,
+		FirstName:   firstName,
+		LastName:    lastName,
+		OIDCIssuer:  issuer,
+		OIDCSubject: subject,
+	}
 	return account
 }
 

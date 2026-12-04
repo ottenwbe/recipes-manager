@@ -75,9 +75,22 @@ func (r *MockAccountRepository) NewAccountWithIdentity(email, issuer, subject st
 	if _, exists := r.accounts[key]; exists {
 		return nil, errors.New("account already exists")
 	}
-	acc := models.NewOIDCAccount(email, issuer, subject, accountType)
+	acc := models.NewOIDCAccount(email, "", "", issuer, subject, accountType)
 	r.accounts[key] = acc
 	return acc, nil
+}
+
+// GetAccountByID finds an account by its ID
+func (r *MockAccountRepository) GetAccountByID(id models.AccID) (*models.Account, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, acc := range r.accounts {
+		if acc.ID == id {
+			return acc, nil
+		}
+	}
+	return nil, errors.New("account not found")
 }
 
 // DeleteAccountByID deletes an account by its ID
