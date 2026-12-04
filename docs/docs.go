@@ -1199,6 +1199,10 @@ const docTemplate = `{
         "account.AuthStatusResponse": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID is the account ID of the authenticated user (only set when authenticated)",
+                    "type": "string"
+                },
                 "authenticated": {
                     "type": "boolean"
                 },
@@ -1292,6 +1296,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "owner": {
+                    "type": "string"
+                },
+                "ownerName": {
                     "type": "string"
                 },
                 "pictureLink": {
