@@ -38,16 +38,18 @@ const (
 
 // API for recipes
 type API struct {
-	handler server.Handler
-	recipes RecipeDB
+	handler  server.Handler
+	recipes  RecipeDB
+	accounts account.AccountRepository
 }
 
 // AddRecipesAPIToHandler constructs an API for recipes
-func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeDB) error {
+func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeDB, accountRepo account.AccountRepository) error {
 
 	api := &API{
-		handler,
-		recipesDB,
+		handler:  handler,
+		recipes:  recipesDB,
+		accounts: accountRepo,
 	}
 
 	api.prepareAPI()
@@ -158,6 +160,13 @@ func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 		return
 	}
 
+	// Populate owner name
+	if recipe.Owner != models.AccID(uuid.Nil) && rAPI.accounts != nil {
+		if acc, err := rAPI.accounts.GetAccountByID(recipe.Owner); err == nil && acc != nil {
+			recipe.OwnerName = acc.Name
+		}
+	}
+
 	if servings > 0 {
 		recipe.ScaleTo(servings)
 	}
@@ -223,7 +232,10 @@ func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 		return
 	}
 
-	c.JSON(http.StatusOK, rAPI.recipes.ListByOwner(acc.ID))
+	recipes := rAPI.recipes.ListByOwner(acc.ID)
+	// Populate owner names
+	rAPI.populateOwnerNames(recipes)
+	c.JSON(http.StatusOK, recipes)
 }
 
 // getRecipe documentation
@@ -247,6 +259,13 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 	if recipe.ID == models.InvalidRecipeID() {
 		c.JSON(http.StatusNotFound, server.H{"error": "recipe not found", "id": recipeIDS})
 		return
+	}
+
+	// Populate owner name
+	if recipe.Owner != models.AccID(uuid.Nil) && rAPI.accounts != nil {
+		if acc, err := rAPI.accounts.GetAccountByID(recipe.Owner); err == nil && acc != nil {
+			recipe.OwnerName = acc.Name
+		}
 	}
 
 	if servings > 0 {
@@ -339,6 +358,7 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 
 	recipe.ID = models.NewRecipeID() // Assign a new ID, ignoring any client-provided ID
 	recipe.Owner = acc.ID            // The owner is always the authenticated account, not the client
+	recipe.OwnerName = acc.Name      // Set the owner name
 	if err := rAPI.recipes.Insert(&recipe); err != nil {
 		c.JSON(http.StatusInternalServerError, server.H{"error": "could not persist recipe"})
 	} else {
@@ -458,4 +478,36 @@ func extractOwner(query url.Values) models.AccID {
 		return models.AccID(uuid.Nil)
 	}
 	return models.AccID(id)
+}
+
+// populateOwnerNames adds the owner's name to each recipe by looking up the account
+func (rAPI *API) populateOwnerNames(recipes []*models.Recipe) {
+	if rAPI.accounts == nil {
+		return
+	}
+
+	// Collect unique owner IDs
+	ownerIDs := make(map[models.AccID]bool)
+	for _, recipe := range recipes {
+		if recipe.Owner != models.AccID(uuid.Nil) {
+			ownerIDs[recipe.Owner] = true
+		}
+	}
+
+	// Look up all unique owners
+	owners := make(map[models.AccID]*models.Account)
+	for ownerID := range ownerIDs {
+		if acc, err := rAPI.accounts.GetAccountByID(ownerID); err == nil && acc != nil {
+			owners[ownerID] = acc
+		}
+	}
+
+	// Populate owner names in recipes
+	for _, recipe := range recipes {
+		if recipe.Owner != models.AccID(uuid.Nil) {
+			if acc, ok := owners[recipe.Owner]; ok {
+				recipe.OwnerName = acc.Name
+			}
+		}
+	}
 }

@@ -188,7 +188,7 @@ var _ = Describe("recipe ownership", func() {
 
 		newAPIHandler := func(middleware ...gin.HandlerFunc) http.Handler {
 			handler := server.NewHandler("*", middleware...)
-			Expect(AddRecipesAPIToHandler(handler, recipeDB)).To(Succeed())
+			Expect(AddRecipesAPIToHandler(handler, recipeDB, nil)).To(Succeed())
 			return handler
 		}
 

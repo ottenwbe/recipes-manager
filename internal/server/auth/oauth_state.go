@@ -117,7 +117,9 @@ func (sm *StateMap) CreateState(url string, signup bool) *State {
 	}
 	stateString := hex.EncodeToString(stateSeed[:])
 
-	state := newState(url, signup, stateString)
+	// Sanitize the return URL to prevent open redirects after the OAuth flow:
+	// allow same-origin relative paths and allowlisted absolute URLs only.
+	state := newState(SanitizeReturnURL(url), signup, stateString)
 
 	log.WithFields(log.Fields{
 		"signup": signup,
@@ -277,6 +279,34 @@ func newAccountSourceState(url string, signup bool, stateString string, accountI
 		SourceID:    sourceID,
 		SourceType:  sourceType,
 	}
+}
+
+// SanitizeReturnURL sanitizes a returnTo value before it is stored in an OAuth
+// state, to prevent open redirects after the OAuth flow completes.
+//
+// Allowed:
+//   - empty string (falls back to "/" after login)
+//   - same-origin relative paths (must start with "/" but not "//")
+//   - absolute URLs present in the configured return-URL allowlist
+//
+// Anything else (e.g. "https://evil.example", "//evil.example", "\\evil")
+// is rejected and returned as "".
+func SanitizeReturnURL(returnURL string) string {
+	if returnURL == "" {
+		return ""
+	}
+	// Reject control characters and backslashes (browser parsing tricks)
+	for _, r := range returnURL {
+		if r == '\\' || r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	// Same-origin relative path: starts with a single "/"
+	if strings.HasPrefix(returnURL, "/") && !strings.HasPrefix(returnURL, "//") {
+		return returnURL
+	}
+	// Absolute URL: only allowed if explicitly allowlisted
+	return ValidateReturnURL(returnURL)
 }
 
 // ValidateReturnURL validates a return URL to prevent open redirects.

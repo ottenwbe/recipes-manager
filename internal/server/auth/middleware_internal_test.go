@@ -27,7 +27,11 @@ var _ = Describe("isPathExempt", func() {
 	It("exempts GET requests on read-only prefixes", func() {
 		Expect(isPathExempt("/api/v1/recipes", http.MethodGet, prefixes, getPrefixes)).To(BeTrue())
 		Expect(isPathExempt("/api/v1/recipes/123", http.MethodGet, prefixes, getPrefixes)).To(BeTrue())
-		Expect(isPathExempt("/api/v1/recipes/me", http.MethodGet, prefixes, getPrefixes)).To(BeTrue())
+	})
+
+	It("never exempts /api/v1/recipes/me, even for GET (requires auth)", func() {
+		Expect(isPathExempt("/api/v1/recipes/me", http.MethodGet, prefixes, getPrefixes)).To(BeFalse())
+		Expect(isPathExempt("/api/v1/recipes/me", http.MethodPost, prefixes, getPrefixes)).To(BeFalse())
 	})
 
 	It("does not exempt writes on read-only prefixes", func() {

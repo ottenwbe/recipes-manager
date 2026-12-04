@@ -90,6 +90,19 @@ func NewOAuthMiddleware(
 				}
 				http.SetCookie(c.Writer, refreshCookie)
 			}
+
+			// Set the new access token in a cookie so subsequent requests use it
+			accessCookie := &http.Cookie{
+				Name:     AuthTokenCookieName,
+				Value:    newToken.AccessToken,
+				MaxAge:   12 * 60 * 60, // 12 hours
+				Path:     "/",
+				Secure:   true,
+				HttpOnly: true,
+				SameSite: http.SameSiteLaxMode,
+			}
+			http.SetCookie(c.Writer, accessCookie)
+
 			userInfo, userErr := provider.UserInfo(ctx, tokenSource)
 			if userErr != nil {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
@@ -126,7 +139,15 @@ func NewOAuthMiddleware(
 // isPathExempt reports whether the request path is exempt from authentication.
 // Paths matching exemptPathPrefixes are exempt for all methods; paths matching
 // exemptGETPathPrefixes are exempt for GET requests only.
+//
+// Note: /api/v1/recipes/me requires authentication even though it starts with
+// /api/v1/recipes, so we explicitly exclude it from the GET exemptions.
 func isPathExempt(path string, method string, exemptPathPrefixes []string, exemptGETPathPrefixes []string) bool {
+	// Specific paths that should never be exempt, even if they match a prefix
+	if path == "/api/v1/recipes/me" {
+		return false
+	}
+
 	for _, prefix := range exemptPathPrefixes {
 		if strings.HasPrefix(path, prefix) {
 			return true
@@ -135,6 +156,10 @@ func isPathExempt(path string, method string, exemptPathPrefixes []string, exemp
 	if method == http.MethodGet {
 		for _, prefix := range exemptGETPathPrefixes {
 			if strings.HasPrefix(path, prefix) {
+				// Double-check: if the path is exactly /api/v1/recipes/me, don't exempt
+				if path == "/api/v1/recipes/me" {
+					return false
+				}
 				return true
 			}
 		}
