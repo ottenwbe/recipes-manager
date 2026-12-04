@@ -42,12 +42,16 @@ func GetTokenFromCookie(c interface{ Cookie(string) (string, error) }, provider 
 		return nil, err
 	}
 
-	verifier := provider.Verifier(&oidc.Config{ClientID: config.ClientID})
+	verifier := NewIDTokenVerifier(provider, config.ClientID)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err = verifier.Verify(ctx, cookie)
+	idToken, err := verifier.Verify(ctx, cookie)
 	if err != nil {
+		log.Error(err)
+		return nil, err
+	}
+	if err := CheckIssuer(provider, idToken); err != nil {
 		log.Error(err)
 		return nil, err
 	}
@@ -106,12 +110,18 @@ func WriteTokenToCookie(w http.ResponseWriter, oauth2Config *oauth2.Config, prov
 
 // ValidateToken ensures the validity of the token
 func ValidateToken(provider *oidc.Provider, config *oauth2.Config, token *Token) (*oidc.IDToken, error) {
-	verifier := provider.Verifier(&oidc.Config{ClientID: config.ClientID})
+	verifier := NewIDTokenVerifier(provider, config.ClientID)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	idToken, err := verifier.Verify(ctx, token.Token)
-	return idToken, err
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckIssuer(provider, idToken); err != nil {
+		return nil, err
+	}
+	return idToken, nil
 }
 
 // GetClaims extracts claims from a token

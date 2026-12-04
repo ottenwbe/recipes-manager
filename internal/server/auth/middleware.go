@@ -61,8 +61,11 @@ func NewOAuthMiddleware(
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		verifier := provider.Verifier(&oidc.Config{ClientID: config.ClientID})
+		verifier := NewIDTokenVerifier(provider, config.ClientID)
 		idToken, err := verifier.Verify(ctx, token)
+		if err == nil {
+			err = CheckIssuer(provider, idToken)
+		}
 		if err != nil {
 			refreshToken := getCookie(c, AuthRefreshTokenCookieName)
 			if len(refreshToken) == 0 {
