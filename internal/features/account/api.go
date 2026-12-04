@@ -20,6 +20,8 @@ import (
 type AuthStatusResponse struct {
 	KeycloakEnabled bool `json:"keycloakEnabled"`
 	Authenticated   bool `json:"authenticated"`
+	// AccountID is the account ID of the authenticated user (only set when authenticated)
+	AccountID *models.AccID `json:"accountId,omitempty"`
 }
 
 // AuthKeyCloakAPI for authorization
@@ -87,13 +89,15 @@ func (a *AuthKeyCloakAPI) getAuthStatus() func(c *server.APICallContext) {
 	return func(c *server.APICallContext) {
 		keycloakEnabled := config.Config.GetBool(auth.KeycloakEnabledCfg)
 		authenticated := false
+		var accountID *models.AccID
 		if keycloakEnabled && a.provider != nil && a.keyCloakConfig != nil {
 			token, err := auth.GetTokenFromCookie(c, a.provider, a.keyCloakConfig)
 			if err == nil {
 				if idTokenClaim, err := auth.GetClaims(a.provider, a.keyCloakConfig, token); err == nil {
 					if idTokenClaim.Email != "" && idTokenClaim.EmailVerified && idTokenClaim.Issuer != "" && idTokenClaim.Subject != "" {
-						if _, err := a.repo.FindAccountByIdentity(idTokenClaim.Issuer, idTokenClaim.Subject); err == nil {
+						if acc, err := a.repo.FindAccountByIdentity(idTokenClaim.Issuer, idTokenClaim.Subject); err == nil {
 							authenticated = true
+							accountID = &acc.ID
 						}
 					}
 				}
@@ -102,6 +106,7 @@ func (a *AuthKeyCloakAPI) getAuthStatus() func(c *server.APICallContext) {
 		c.JSON(http.StatusOK, AuthStatusResponse{
 			KeycloakEnabled: keycloakEnabled,
 			Authenticated:   authenticated,
+			AccountID:       accountID,
 		})
 	}
 }
