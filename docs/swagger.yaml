@@ -11,6 +11,15 @@ definitions:
       keycloakEnabled:
         type: boolean
     type: object
+  auth.Token:
+    properties:
+      refresh_token:
+        description: RefreshToken is the token that is used to refresh the access
+          token
+        type: string
+      token:
+        type: string
+    type: object
   models.AccountSource:
     properties:
       accountId:
@@ -79,6 +88,8 @@ definitions:
         type: array
       servings:
         type: integer
+      visibility:
+        $ref: '#/definitions/models.Visibility'
     type: object
   models.RecipeList:
     properties:
@@ -118,6 +129,14 @@ definitions:
     - GoogleDriveSource
     - DropboxSource
     - LocalSource
+  models.Visibility:
+    enum:
+    - public
+    - private
+    type: string
+    x-enum-varnames:
+    - VisibilityPublic
+    - VisibilityPrivate
   sources.AccountSourceOAuthResponse:
     properties:
       oauthUrl:
@@ -192,6 +211,31 @@ info:
   title: Swagger API documentation for recipes-manager
   version: "1.0"
 paths:
+  /accounts/me:
+    delete:
+      description: Deletes the authenticated user's account and all their recipes.
+        This is a permanent action that cannot be undone.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized - authentication required
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden - not the account owner
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Delete the authenticated user's account
+      tags:
+      - Account
   /accounts/me/sources:
     get:
       description: List all sources connected to the authenticated account
@@ -636,7 +680,21 @@ paths:
       - Auth
   /auth/keycloak/logout:
     get:
-      description: Logout by deleting the token.
+      description: Logout by deleting the token. Returns empty response.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: empty
+          schema:
+            type: string
+      summary: Logout by deleting the token
+      tags:
+      - Auth
+  /auth/keycloak/register:
+    get:
+      description: Redirects to the Keycloak registration flow. This is a convenience
+        endpoint that calls /auth/keycloak/login with signup=true.
       produces:
       - application/json
       responses:
@@ -644,19 +702,24 @@ paths:
           description: OK
           schema:
             type: integer
-      summary: Logout by deleting the token
+      summary: Register via Keycloak
       tags:
       - Auth
   /auth/keycloak/token:
     get:
-      description: Get the token for a user
+      description: Get the token for a user. Returns the token if valid and account
+        exists.
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            type: integer
+            $ref: '#/definitions/auth.Token'
+        "404":
+          description: Error message
+          schema:
+            type: string
       summary: Get the token
       tags:
       - Auth
@@ -708,7 +771,8 @@ paths:
       - Auth
   /recipes:
     get:
-      description: A list of ids of recipes is returned
+      description: A list of ids of recipes is returned. Requires authentication (Phase
+        1).
       parameters:
       - description: Search for a specific name
         in: query
@@ -733,6 +797,18 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.RecipeList'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Get Recipes
       tags:
       - Recipes
@@ -779,7 +855,8 @@ paths:
       - Recipes
   /recipes-random:
     get:
-      description: A random recipe is returned
+      description: A random recipe is returned. Requires authentication (Phase 1).
+        Returns only accessible recipes (public + user's private) for Phase 2.
       parameters:
       - description: Number of Servings
         in: query
@@ -792,53 +869,16 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.Recipe'
-      summary: Get a Random models.Recipe
-      tags:
-      - Recipes
-  /recipes/{recipe}/pictures:
-    get:
-      description: Get all pictures of a recipe
-      parameters:
-      - description: models.Recipe ID
-        in: path
-        name: recipe
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              $ref: '#/definitions/models.RecipePicture'
-            type: object
-      summary: Get all pictures of a recipe
-      tags:
-      - Recipes
-  /recipes/me:
-    get:
-      description: All recipes owned by the authenticated account are returned. Requires
-        authentication.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/models.Recipe'
-            type: array
         "401":
           description: Unauthorized
           schema:
             additionalProperties:
               type: string
             type: object
-      summary: Get the recipes of the authenticated account
+      summary: Get a Random models.Recipe
       tags:
       - Recipes
-  /recipes/r/{recipe}:
+  /recipes/{recipe}:
     delete:
       description: Deletes a recipe by id. Only the owner of the recipe may delete
         it.
@@ -875,7 +915,7 @@ paths:
       tags:
       - Recipes
     get:
-      description: A specific recipe is returned
+      description: A specific recipe is returned. Requires authentication (Phase 1).
       parameters:
       - description: Number of Servings
         in: query
@@ -893,6 +933,18 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.Recipe'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Get a specific models.Recipe
       tags:
       - Recipes
@@ -939,7 +991,28 @@ paths:
       summary: Update a specific models.Recipe
       tags:
       - Recipes
-  /recipes/r/{recipe}/pictures/{name}:
+  /recipes/{recipe}/pictures:
+    get:
+      description: Get all pictures of a recipe
+      parameters:
+      - description: models.Recipe ID
+        in: path
+        name: recipe
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.RecipePicture'
+            type: object
+      summary: Get all pictures of a recipe
+      tags:
+      - Recipes
+  /recipes/{recipe}/pictures/{name}:
     get:
       description: A specific picture of a specific recipe is returned
       parameters:
@@ -961,6 +1034,28 @@ paths:
           schema:
             $ref: '#/definitions/models.RecipePicture'
       summary: Get a picture of a recipe
+      tags:
+      - Recipes
+  /recipes/me:
+    get:
+      description: All recipes owned by the authenticated account are returned. Requires
+        authentication.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/models.Recipe'
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get the recipes of the authenticated account
       tags:
       - Recipes
   /version:

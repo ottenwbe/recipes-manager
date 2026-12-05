@@ -5,6 +5,7 @@ package account
 import (
 	"context"
 	"errors"
+	"regexp"
 	"time"
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
@@ -129,6 +130,27 @@ func (r *MongoAccountRepository) FindAccount(name string) (*models.Account, erro
 	return &result, nil
 }
 
+// FindAccountByEmail finds an account by email address (case-insensitive)
+func (r *MongoAccountRepository) FindAccountByEmail(email string) (*models.Account, error) {
+	collection := r.getAccountsCollection()
+	var result models.Account
+
+	ctx, cancel := r.ctx()
+	defer cancel()
+	// Case-insensitive search for email - use regexp.QuoteMeta to prevent regex injection
+	err := collection.FindOne(ctx, bson.M{
+		EMAIL: bson.M{
+			"$regex":   "^" + regexp.QuoteMeta(email) + "$",
+			"$options": "i",
+		},
+	}).Decode(&result)
+	if err != nil {
+		return nil, err
+	}
+
+	return &result, nil
+}
+
 // FindAccountByIdentity returns the account matching an OIDC issuer and subject pair.
 func (r *MongoAccountRepository) FindAccountByIdentity(issuer, subject string) (*models.Account, error) {
 	collection := r.getAccountsCollection()
@@ -156,6 +178,17 @@ func (r *MongoAccountRepository) GetAccountByID(id models.AccID) (*models.Accoun
 		return nil, err
 	}
 	return &result, nil
+}
+
+// UpdateAccount updates an existing account's fields in the database.
+func (r *MongoAccountRepository) UpdateAccount(account *models.Account) error {
+	collection := r.getAccountsCollection()
+	ctx, cancel := r.ctx()
+	defer cancel()
+
+	// Use ReplaceOne to update the entire document
+	_, err := collection.ReplaceOne(ctx, bson.M{ID: account.ID}, account)
+	return err
 }
 
 func (r *MongoAccountRepository) getAccountsCollection() *mongo.Collection {

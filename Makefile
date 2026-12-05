@@ -123,14 +123,6 @@ smoke-test: ; $(info $(M) running smoke test…) @ ## Run smoke tests
 
 # Misc
 
-.PHONY: docker-arm
-docker-arm: ; $(info $(M) building arm docker image...) @ ## Create docker image for arm
-ifndef RECIPES_MANAGER_BUILD_DOCKER_HOST
-	docker build $(RECIPES_MANAGER_DOCKER_PARAMS) -t $(RECIPES_MANAGER_DOCKER_IMAGE):$(RECIPES_MANAGER_VERSION) -f Dockerfile.armhf .
-else
-	docker -H $(RECIPES_MANAGER_BUILD_DOCKER_HOST) build $(RECIPES_MANAGER_DOCKER_PARAMS) -t $(RECIPES_MANAGER_DOCKER_IMAGE):$(RECIPES_MANAGER_VERSION) -f Dockerfile.armhf .
-endif
-
 .PHONY: docker
 docker: ; $(info $(M) building docker image...) @ ## Create docker image
 ifndef RECIPES_MANAGER_BUILD_DOCKER_HOST

@@ -19,6 +19,41 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/accounts/me": {
+            "delete": {
+                "description": "Deletes the authenticated user's account and all their recipes. This is a permanent action that cannot be undone.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account"
+                ],
+                "summary": "Delete the authenticated user's account",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - authentication required",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - not the account owner",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/accounts/me/sources": {
             "get": {
                 "description": "List all sources connected to the authenticated account",
@@ -686,7 +721,7 @@ const docTemplate = `{
         },
         "/auth/keycloak/logout": {
             "get": {
-                "description": "Logout by deleting the token.",
+                "description": "Logout by deleting the token. Returns empty response.",
                 "produces": [
                     "application/json"
                 ],
@@ -694,6 +729,26 @@ const docTemplate = `{
                     "Auth"
                 ],
                 "summary": "Logout by deleting the token",
+                "responses": {
+                    "200": {
+                        "description": "empty",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/keycloak/register": {
+            "get": {
+                "description": "Redirects to the Keycloak registration flow. This is a convenience endpoint that calls /auth/keycloak/login with signup=true.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Register via Keycloak",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -706,7 +761,7 @@ const docTemplate = `{
         },
         "/auth/keycloak/token": {
             "get": {
-                "description": "Get the token for a user",
+                "description": "Get the token for a user. Returns the token if valid and account exists.",
                 "produces": [
                     "application/json"
                 ],
@@ -718,7 +773,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "integer"
+                            "$ref": "#/definitions/auth.Token"
+                        }
+                    },
+                    "404": {
+                        "description": "Error message",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -795,7 +856,7 @@ const docTemplate = `{
         },
         "/recipes": {
             "get": {
-                "description": "A list of ids of recipes is returned",
+                "description": "A list of ids of recipes is returned. Requires authentication (Phase 1).",
                 "produces": [
                     "application/json"
                 ],
@@ -834,6 +895,24 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.RecipeList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -902,7 +981,7 @@ const docTemplate = `{
         },
         "/recipes-random": {
             "get": {
-                "description": "A random recipe is returned",
+                "description": "A random recipe is returned. Requires authentication (Phase 1). Returns only accessible recipes (public + user's private) for Phase 2.",
                 "produces": [
                     "application/json"
                 ],
@@ -923,6 +1002,15 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.Recipe"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -960,9 +1048,9 @@ const docTemplate = `{
                 }
             }
         },
-        "/recipes/r/{recipe}": {
+        "/recipes/{recipe}": {
             "get": {
-                "description": "A specific recipe is returned",
+                "description": "A specific recipe is returned. Requires authentication (Phase 1).",
                 "produces": [
                     "application/json"
                 ],
@@ -990,6 +1078,24 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.Recipe"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -1109,7 +1215,39 @@ const docTemplate = `{
                 }
             }
         },
-        "/recipes/r/{recipe}/pictures/{name}": {
+        "/recipes/{recipe}/pictures": {
+            "get": {
+                "description": "Get all pictures of a recipe",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Recipes"
+                ],
+                "summary": "Get all pictures of a recipe",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "models.Recipe ID",
+                        "name": "recipe",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.RecipePicture"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/recipes/{recipe}/pictures/{name}": {
             "get": {
                 "description": "A specific picture of a specific recipe is returned",
                 "produces": [
@@ -1140,38 +1278,6 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.RecipePicture"
-                        }
-                    }
-                }
-            }
-        },
-        "/recipes/{recipe}/pictures": {
-            "get": {
-                "description": "Get all pictures of a recipe",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Recipes"
-                ],
-                "summary": "Get all pictures of a recipe",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "models.Recipe ID",
-                        "name": "recipe",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "$ref": "#/definitions/models.RecipePicture"
-                            }
                         }
                     }
                 }
@@ -1208,6 +1314,18 @@ const docTemplate = `{
                 },
                 "keycloakEnabled": {
                     "type": "boolean"
+                }
+            }
+        },
+        "auth.Token": {
+            "type": "object",
+            "properties": {
+                "refresh_token": {
+                    "description": "RefreshToken is the token that is used to refresh the access token",
+                    "type": "string"
+                },
+                "token": {
+                    "type": "string"
                 }
             }
         },
@@ -1309,6 +1427,9 @@ const docTemplate = `{
                 },
                 "servings": {
                     "type": "integer"
+                },
+                "visibility": {
+                    "$ref": "#/definitions/models.Visibility"
                 }
             }
         },
@@ -1363,6 +1484,17 @@ const docTemplate = `{
                 "GoogleDriveSource",
                 "DropboxSource",
                 "LocalSource"
+            ]
+        },
+        "models.Visibility": {
+            "type": "string",
+            "enum": [
+                "public",
+                "private"
+            ],
+            "x-enum-varnames": [
+                "VisibilityPublic",
+                "VisibilityPrivate"
             ]
         },
         "sources.AccountSourceOAuthResponse": {

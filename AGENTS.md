@@ -15,9 +15,9 @@ Module: `github.com/ottenwbe/recipes-manager` (Go 1.26). Application-internal pa
   ```
   (The project is MIT-licensed — see `LICENSE`. Older files still carry the `/* MIT License - see LICENSE file */` block comment; new and touched files use the SPDX line.)
 - Logging via logrus, imported as `log "github.com/sirupsen/logrus"`.
-- Format and vet before committing: `make fmt` (gofmt -s) and `make vet` (`go vet ./...`). `make verify` runs all QA steps (mod verify, vet, test).
-- Keep dependencies tidy with `go mod tidy`; add new deps via `go get`.
-- API endpoints carry Swagger annotations; regenerate docs with `make api-docu` (`swag init`).
+- Format and vet before committing: `make fmt` (gofmt -s) and `make vet` (`go vet ./...`). `make verify` runs all QA steps (mod verify, vet, test). Keep dependencies tidy with `go mod tidy`; add new deps via `go get`. API endpoints carry Swagger annotations; regenerate docs with `make api-docu` (`swag init`).
+
+**Note on build and quality commands**: Use the provided `make` commands (`make fmt`, `make vet`, `make verify`, `make test`, `make build`) for all build and quality checks. If these commands are not natively executable in your environment (e.g., due to missing dependencies like gcc for cgo), it is acceptable to run them in a container with the appropriate Go toolchain and dependencies installed.
 
 ## Testing — use Ginkgo
 

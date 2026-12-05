@@ -82,8 +82,14 @@ func NewHandler(corsOrigin string, authMiddleware ...gin.HandlerFunc) Handler {
 		routerGroups: make(map[string]Routes),
 		corsOrigin:   corsOrigin,
 	}
+	// SECURITY: Set trusted proxies to prevent IP spoofing in X-Forwarded-For headers
+	// By default, Gin trusts all proxies. This should be configured based on deployment.
+	// For now, we set it to nil (no trusted proxies) which means only direct connections
+	// are trusted. In production, this should be set to the actual proxy IPs.
+	handler.handler.SetTrustedProxies(nil)
 	if len(authMiddleware) > 0 {
-		handler.handler.Use(authMiddleware[0])
+		// Use all provided middleware functions, not just the first one
+		handler.handler.Use(authMiddleware...)
 	}
 	handler.configure()
 	return handler
@@ -211,6 +217,7 @@ type Server struct {
 	server        *http.Server
 	stopWaitGroup *sync.WaitGroup
 	closeOnce     sync.Once
+	serverError   error
 }
 
 // NewServerWithAddress creates a new server that listens on the configured
@@ -262,8 +269,14 @@ func (s *Server) listenAndServe() {
 		func() {
 			if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				log.Errorf("Server's not running: %s\n", err)
+				s.serverError = err
 			}
 		})
+}
+
+// ServerError returns any error that occurred during server startup (ListenAndServe)
+func (s *Server) ServerError() error {
+	return s.serverError
 }
 
 func (s *Server) ensureGracefulShutdown() {

@@ -34,7 +34,7 @@ type driveRecipes struct {
 }
 
 func (r *driveRecipes) Find(search string) ([]*models.Recipe, error) {
-	panic("implement me")
+	return nil, errors.New(models.NotSupportedError)
 }
 
 func newDriveRecipes(driveService *drive.Service) *driveRecipes {
@@ -64,7 +64,7 @@ func cacheDriveRecipesFromFiles(driveService *drive.Service, fileList *drive.Fil
 }
 
 func (r *driveRecipes) Update(id models.RecipeID, recipe *models.Recipe) error {
-	panic("Not yet supported")
+	return errors.New(models.NotSupportedError)
 }
 
 func appendPictures(pictures map[string]*models.RecipePicture, resultPictures map[models.RecipeID]map[string]*models.RecipePicture, id models.RecipeID) map[models.RecipeID]map[string]*models.RecipePicture {
@@ -201,6 +201,52 @@ func (r *driveRecipes) UpdateByOwner(models.RecipeID, models.AccID, *models.Reci
 // RemoveByOwner is not supported by the drive source
 func (r *driveRecipes) RemoveByOwner(models.RecipeID, models.AccID) error {
 	return errors.New(models.NotSupportedError)
+}
+
+// DeleteRecipesByOwner is not supported by the drive source
+// (Drive recipes are read-only and not stored in our database)
+func (r *driveRecipes) DeleteRecipesByOwner(owner models.AccID) error {
+	return errors.New(models.NotSupportedError)
+}
+
+// ListAccessible returns all recipes accessible to the given user (public + user's private recipes)
+// For Drive source, all recipes are considered public (from external sources)
+func (r *driveRecipes) ListAccessible(owner models.AccID) []*models.Recipe {
+	r.ensureCache()
+	return r.recipes
+}
+
+// ListPublic returns all PUBLIC recipes
+// For Drive source, all recipes are considered public
+func (r *driveRecipes) ListPublic() []*models.Recipe {
+	r.ensureCache()
+	return r.recipes
+}
+
+// RandomAccessible returns a random recipe accessible to the given user
+// For Drive source, returns a random recipe from the cache
+func (r *driveRecipes) RandomAccessible(owner models.AccID) *models.Recipe {
+	r.ensureCache()
+	if len(r.recipes) == 0 {
+		return models.NewInvalidRecipe()
+	}
+	// crypto/rand pick (gosec G404-safe); fall back to the first entry on error
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(r.recipes))))
+	if err != nil {
+		return r.recipes[0]
+	}
+	return r.recipes[n.Int64()]
+}
+
+// IDsAccessible returns recipe IDs accessible to the given user
+// For Drive source, returns all recipe IDs
+func (r *driveRecipes) IDsAccessible(filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
+	r.ensureCache()
+	result := make([]string, 0)
+	for _, recipe := range r.recipes {
+		result = append(result, recipe.ID.String())
+	}
+	return models.RecipeList{Recipes: result}
 }
 
 const (

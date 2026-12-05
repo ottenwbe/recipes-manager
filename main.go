@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
@@ -62,6 +63,12 @@ func run() error {
 
 	waitForStop.Wait()
 	log.Info("Stopping cooking application")
+
+	// Check if the server encountered an error during ListenAndServe
+	// The server error is stored in the Server struct and can be checked here
+	if srv.ServerError() != nil {
+		return fmt.Errorf("server failed: %w", srv.ServerError())
+	}
 
 	return nil
 }
@@ -146,7 +153,7 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 	}
 	sources.AddAccountSourcesAPIToHandler(handler, accountSourceService, syncService, recipesDB)
 	server.AddServerAPIToHandler(handler, func() error { return recipesDB.Ping() })
-	account.AddAuthAPIsToHandler(handler, accountRepo)
+	account.AddAuthAPIsToHandler(handler, accountRepo, recipesDB)
 
 	return handler, nil
 }

@@ -4,6 +4,7 @@ package account
 
 import (
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/ottenwbe/recipes-manager/models"
@@ -47,6 +48,19 @@ func (r *MockAccountRepository) FindAccountByIdentity(issuer, subject string) (*
 		return nil, errors.New("account not found")
 	}
 	return acc, nil
+}
+
+// FindAccountByEmail finds an account by email address (case-insensitive)
+func (r *MockAccountRepository) FindAccountByEmail(email string) (*models.Account, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, acc := range r.accounts {
+		if strings.EqualFold(acc.Name, email) {
+			return acc, nil
+		}
+	}
+	return nil, errors.New("account not found")
 }
 
 // NewAccount creates a new account with the given email and type
@@ -119,6 +133,19 @@ func (r *MockAccountRepository) DeleteAccountByName(email string) error {
 		}
 	}
 	return errors.New("account not found")
+}
+
+// UpdateAccount updates an existing account's fields
+func (r *MockAccountRepository) UpdateAccount(account *models.Account) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	key := mockAccountKey(account)
+	if _, exists := r.accounts[key]; !exists {
+		return errors.New("account not found")
+	}
+	r.accounts[key] = account
+	return nil
 }
 
 // AddAccount adds an account directly to the repository (for test setup)

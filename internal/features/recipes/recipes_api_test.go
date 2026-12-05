@@ -55,13 +55,19 @@ var _ = BeforeSuite(func() {
 
 var _ = AfterSuite(func() {
 	config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, false)
-	err := appServer.Close()
-	if err != nil {
-		Fail(err.Error())
+	// Only close appServer if it was successfully created
+	if appServer != nil {
+		err := appServer.Close()
+		if err != nil {
+			Fail(err.Error())
+		}
 	}
-	err = database.Close()
-	if err != nil {
-		Fail(err.Error())
+	// Only close database if it was successfully created
+	if database != nil {
+		err := database.Close()
+		if err != nil {
+			Fail(err.Error())
+		}
 	}
 })
 

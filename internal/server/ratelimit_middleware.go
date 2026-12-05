@@ -35,7 +35,7 @@ type RateLimiter struct {
 
 // visitor tracks the token bucket state for a single key (IP hash)
 type visitor struct {
-	tokens     int
+	tokens     float64
 	lastAccess time.Time
 }
 
@@ -125,26 +125,30 @@ func (rl *RateLimiter) Allow(key string) bool {
 	if !exists {
 		// New visitor, add with max tokens minus one (since we're consuming one now)
 		rl.visitors[key] = &visitor{
-			tokens:     rl.requestsPerPeriod - 1,
+			tokens:     float64(rl.requestsPerPeriod) - 1,
 			lastAccess: now,
 		}
 		return true
 	}
 
-	// Replenish tokens based on elapsed time
+	// Replenish tokens based on elapsed time using fractional accumulation
+	// Fix: Use float64 to avoid truncation for sub-second intervals
 	elapsed := now.Sub(v.lastAccess)
-	v.tokens += int(elapsed.Seconds() * float64(rl.requestsPerPeriod) / rl.period.Seconds())
+	elapsedSeconds := elapsed.Seconds()
+	periodSeconds := rl.period.Seconds()
+	tokensToAdd := elapsedSeconds * float64(rl.requestsPerPeriod) / periodSeconds
+	v.tokens += tokensToAdd
 
 	// Cap tokens at maximum
-	if v.tokens > rl.requestsPerPeriod {
-		v.tokens = rl.requestsPerPeriod
+	if v.tokens > float64(rl.requestsPerPeriod) {
+		v.tokens = float64(rl.requestsPerPeriod)
 	}
 
 	// Update last access time
 	v.lastAccess = now
 
 	// Check if we have tokens available
-	if v.tokens > 0 {
+	if v.tokens >= 1 {
 		v.tokens--
 		return true
 	}
@@ -156,20 +160,32 @@ func (rl *RateLimiter) Allow(key string) bool {
 // This is useful for populating rate limit headers.
 // Returns 0 if the key doesn't exist (shouldn't happen in normal use).
 func (rl *RateLimiter) GetRemaining(key string) int {
-	rl.mu.RLock()
-	defer rl.mu.RUnlock()
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
 
 	v, exists := rl.visitors[key]
 	if !exists {
 		return 0
 	}
 
-	// Ensure we don't return negative values
-	if v.tokens < 0 {
-		return 0
+	// Apply the same refill logic as Allow() to ensure consistency
+	now := time.Now()
+	elapsed := now.Sub(v.lastAccess)
+	elapsedSeconds := elapsed.Seconds()
+	periodSeconds := rl.period.Seconds()
+	tokensToAdd := elapsedSeconds * float64(rl.requestsPerPeriod) / periodSeconds
+	remaining := v.tokens + tokensToAdd
+
+	// Cap at maximum
+	if remaining > float64(rl.requestsPerPeriod) {
+		remaining = float64(rl.requestsPerPeriod)
 	}
 
-	return v.tokens
+	// Return integer part (floor)
+	if remaining < 0 {
+		return 0
+	}
+	return int(remaining)
 }
 
 // GetLimit returns the maximum number of requests allowed per period.

@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ottenwbe/recipes-manager/internal/version"
+	log "github.com/sirupsen/logrus"
 )
 
 // AddServerAPIToHandler constructs the base API for the server, i.e., version and health
@@ -16,6 +17,9 @@ func AddServerAPIToHandler(handler Handler, healthCheck func() error) {
 	if gh, ok := handler.(*ginHandler); ok {
 		gh.handler.GET("/version", func(c *gin.Context) { prepareVersionRoutes(c) })
 		gh.handler.GET("/health", func(c *gin.Context) { prepareHealthRoute(c, healthCheck) })
+	} else {
+		// If handler is not ginHandler, this is a programming error that should not be silently ignored
+		log.Panic("AddServerAPIToHandler requires a ginHandler implementation")
 	}
 }
 

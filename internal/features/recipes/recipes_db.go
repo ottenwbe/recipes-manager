@@ -21,6 +21,8 @@ type Recipes interface {
 	List() []*models.Recipe
 	ListByOwner(owner models.AccID) []*models.Recipe
 	IDs(filterQuery *models.RecipeSearchFilter) models.RecipeList
+	// IDsAccessible returns recipe IDs accessible to the given user (public + user's private recipes)
+	IDsAccessible(filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList
 	Num() int64
 	Get(id models.RecipeID) *models.Recipe
 	GetByName(name string) (*models.Recipe, error)
@@ -34,6 +36,9 @@ type Recipes interface {
 	Remove(id models.RecipeID) error
 	RemoveByOwner(id models.RecipeID, owner models.AccID) error
 	RemoveByName(name string) error
+	// DeleteRecipesByOwner deletes all recipes owned by the given account.
+	// This is used for cascading deletion when an account is deleted.
+	DeleteRecipesByOwner(owner models.AccID) error
 }
 
 // RecipeDB is the interface that all DB implementations have to expose
@@ -41,4 +46,12 @@ type RecipeDB interface {
 	db.DB
 	Recipes
 	Clear()
+	// ListAccessible returns all recipes accessible to the given user:
+	// - All PUBLIC recipes from all users
+	// - All PRIVATE recipes owned by the user
+	ListAccessible(owner models.AccID) []*models.Recipe
+	// ListPublic returns all PUBLIC recipes (regardless of owner)
+	ListPublic() []*models.Recipe
+	// RandomAccessible returns a random recipe accessible to the given user
+	RandomAccessible(owner models.AccID) *models.Recipe
 }

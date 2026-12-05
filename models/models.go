@@ -90,6 +90,16 @@ type RecipeSearchFilter struct {
 	Owner       AccID    `json:"owner,omitempty"`
 }
 
+// Visibility represents the access level of a recipe
+type Visibility string
+
+const (
+	// VisibilityPublic means the recipe is visible to all authenticated users
+	VisibilityPublic Visibility = "public"
+	// VisibilityPrivate means the recipe is only visible to its owner
+	VisibilityPrivate Visibility = "private"
+)
+
 // Recipe model
 type Recipe struct {
 	ID          RecipeID      `json:"id"`
@@ -100,6 +110,7 @@ type Recipe struct {
 	Servings    int8          `json:"servings"`
 	Owner       AccID         `json:"owner"`
 	OwnerName   string        `json:"ownerName,omitempty"`
+	Visibility  Visibility    `json:"visibility,omitempty" bson:"visibility,omitempty"`
 }
 
 // NewInvalidRecipe returns an empty Recipe object. The ID of the returned Recipe is InvalidRecipeID.
@@ -120,6 +131,29 @@ func NewRecipe(id RecipeID) *Recipe {
 		PictureLink: make([]string, 0),
 		Servings:    1,
 	}
+}
+
+// UnmarshalJSON implements json.Unmarshaler to ensure Servings defaults to 1
+// when not provided or when it's 0 (to prevent division by zero in ScaleTo)
+func (r *Recipe) UnmarshalJSON(data []byte) error {
+	// Use a type alias to avoid infinite recursion
+	type Alias Recipe
+	aux := &struct {
+		*Alias
+	}{
+		Alias: (*Alias)(r),
+	}
+
+	if err := json.Unmarshal(data, aux); err != nil {
+		return err
+	}
+
+	// Ensure Servings is at least 1 to prevent division by zero and to satisfy validation
+	if r.Servings <= 0 {
+		r.Servings = 1
+	}
+
+	return nil
 }
 
 // JSON returns the encoded version of the recipe. If an error occurs, '{}' is returned.
@@ -148,6 +182,12 @@ func (r *Recipe) ScaleBy(factor float64) {
 
 // ScaleTo a desired number of servings
 func (r *Recipe) ScaleTo(servings int8) {
+	// SECURITY: Prevent division by zero if Servings is 0
+	if r.Servings == 0 {
+		// If current servings is 0, we can't scale. Set to 1 to avoid division by zero.
+		// This shouldn't happen if validation is in place, but we handle it defensively.
+		r.Servings = 1
+	}
 	factor := float64(servings) / float64(r.Servings)
 	r.Servings = servings
 	r.ScaleBy(factor)

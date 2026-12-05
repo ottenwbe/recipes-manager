@@ -3,7 +3,7 @@ ARG APP_VERSION="unknown"
 
 # Build container for the application.
 # Eases up the process of building for different target architectures.
-FROM docker.io/golang:1.27.3-alpine AS builder
+FROM docker.io/golang:1.27.4-alpine AS builder
 
 ARG APP=recipes-manager
 ARG APP_VERSION
