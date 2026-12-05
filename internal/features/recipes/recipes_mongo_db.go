@@ -102,6 +102,65 @@ func (m *MongoRecipeDB) ListByOwner(owner models.AccID) (recipes []*models.Recip
 	return
 }
 
+// ListAccessible returns all recipes accessible to the given user:
+// - All PUBLIC recipes from all users
+// - All PRIVATE recipes owned by the user
+func (m *MongoRecipeDB) ListAccessible(owner models.AccID) (recipes []*models.Recipe) {
+	collection := m.getRecipesCollection()
+
+	recipes = make([]*models.Recipe, 0)
+	c, cancel := createContext()
+	defer cancel()
+
+	// Query: accessible = NOT private OR owned by the user.
+	// "Not private" (public or missing/legacy visibility) keeps pre-visibility
+	// documents visible, matching the default public semantics.
+	query := bson.M{
+		"$or": []bson.M{
+			{"visibility": bson.M{"$ne": models.VisibilityPrivate}},
+			{"owner": owner},
+		},
+	}
+
+	cursor, err := collection.Find(c, query)
+	if err != nil {
+		log.WithError(err).Info("Error while finding accessible recipes in MongoDB")
+		return
+	}
+	defer func() { _ = cursor.Close(c) }()
+	err = cursor.All(c, &recipes)
+	if err != nil {
+		log.WithError(err).Info("Error while finding accessible recipes in MongoDB")
+		return
+	}
+	return
+}
+
+// ListPublic returns all PUBLIC recipes (regardless of owner)
+func (m *MongoRecipeDB) ListPublic() (recipes []*models.Recipe) {
+	collection := m.getRecipesCollection()
+
+	recipes = make([]*models.Recipe, 0)
+	c, cancel := createContext()
+	defer cancel()
+
+	// "Public" means not private (also covers missing/legacy visibility values)
+	query := bson.M{"visibility": bson.M{"$ne": models.VisibilityPrivate}}
+
+	cursor, err := collection.Find(c, query)
+	if err != nil {
+		log.WithError(err).Info("Error while finding public recipes in MongoDB")
+		return
+	}
+	defer func() { _ = cursor.Close(c) }()
+	err = cursor.All(c, &recipes)
+	if err != nil {
+		log.WithError(err).Info("Error while finding public recipes in MongoDB")
+		return
+	}
+	return
+}
+
 // Num counts the number of recipes in the db
 func (m *MongoRecipeDB) Num() int64 {
 
@@ -192,6 +251,60 @@ func (m *MongoRecipeDB) IDs(searchQuery *models.RecipeSearchFilter) models.Recip
 	}
 
 	log.Debugf("Found %v recipes", len(recipes))
+
+	for _, recipe := range recipes {
+		result = append(result, recipe.ID.String())
+	}
+
+	return models.RecipeList{Recipes: result}
+}
+
+// IDsAccessible returns recipe IDs accessible to the given user (public + user's private recipes)
+func (m *MongoRecipeDB) IDsAccessible(searchQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
+	collection := m.getRecipesCollection()
+
+	recipes := make([]*models.Recipe, 0)
+	result := make([]string, 0)
+
+	// Build base search query
+	baseQuery := RecipeToBsonM(searchQuery)
+
+	// Add visibility filter: accessible = NOT private OR owned by the user
+	// ("not private" also covers missing/legacy visibility values)
+	visibilityQuery := bson.M{
+		"$or": []bson.M{
+			{"visibility": bson.M{"$ne": models.VisibilityPrivate}},
+			{"owner": owner},
+		},
+	}
+
+	// Combine base query with visibility query
+	finalQuery := bson.M{"$and": []bson.M{baseQuery, visibilityQuery}}
+
+	findOptions := options.Find()
+	findOptions.SetProjection(bson.M{"id": 1}) // only get id field
+
+	bsonS, _ := json.Marshal(finalQuery)
+	log.WithField("json", string(bsonS)).Debug("Query for Accessible IDs")
+
+	c, cancel := createContext()
+	defer cancel()
+	cursor, err := collection.Find(c, finalQuery, findOptions)
+	if err != nil {
+		log.WithError(err).Info("Error while finding accessible recipes")
+	}
+	defer func() {
+		closeErr := cursor.Close(c)
+		if closeErr != nil {
+			log.WithError(closeErr).Info("Error while closing cursor")
+		}
+	}()
+	err = cursor.All(c, &recipes)
+	if err != nil {
+		log.WithError(err).Info("Error while finding accessible recipes")
+	}
+
+	log.Debugf("Found %v accessible recipes", len(recipes))
 
 	for _, recipe := range recipes {
 		result = append(result, recipe.ID.String())
@@ -330,6 +443,46 @@ func (m *MongoRecipeDB) Random() *models.Recipe {
 	return recipes[0]
 }
 
+// RandomAccessible returns a random recipe accessible to the given user (public + user's private recipes)
+func (m *MongoRecipeDB) RandomAccessible(owner models.AccID) *models.Recipe {
+	collection := m.getRecipesCollection()
+
+	// Query: accessible = NOT private OR owned by the user.
+	// "Not private" (public or missing/legacy visibility) keeps pre-visibility
+	// documents visible, matching the default public semantics.
+	query := bson.M{
+		"$or": []bson.M{
+			{"visibility": bson.M{"$ne": models.VisibilityPrivate}},
+			{"owner": owner},
+		},
+	}
+
+	c, cancel := createContext()
+	defer cancel()
+
+	// Use aggregation pipeline to filter then sample
+	pipeline := []bson.M{
+		{"$match": query},
+		{"$sample": bson.M{"size": 1}},
+	}
+
+	cursor, err := collection.Aggregate(c, pipeline)
+	if err != nil {
+		log.WithError(err).Info("Error while finding accessible recipe in MongoDB")
+		return models.NewInvalidRecipe()
+	}
+	defer func() { _ = cursor.Close(c) }()
+
+	recipes := make([]*models.Recipe, 0)
+	err = cursor.All(c, &recipes)
+	if err != nil || len(recipes) == 0 {
+		log.WithError(err).Info("Error while converting accessible recipe from MongoDB")
+		return models.NewInvalidRecipe()
+	}
+
+	return recipes[0]
+}
+
 // Update a recipe with a given recipe id
 func (m *MongoRecipeDB) Update(id models.RecipeID, recipe *models.Recipe) error {
 
@@ -383,6 +536,25 @@ func (m *MongoRecipeDB) RemoveByOwner(id models.RecipeID, owner models.AccID) er
 		return err
 	}
 
+	return nil
+}
+
+// DeleteRecipesByOwner deletes all recipes owned by the given account.
+// This is used for cascading deletion when an account is deleted.
+func (m *MongoRecipeDB) DeleteRecipesByOwner(owner models.AccID) error {
+	collection := m.getRecipesCollection()
+
+	c, cancel := createContext()
+	defer cancel()
+
+	// Delete all recipes owned by this account
+	result, err := collection.DeleteMany(c, bson.M{"owner": owner})
+	if err != nil {
+		log.WithError(err).Errorf("Could not delete recipes for owner %s", owner)
+		return err
+	}
+
+	log.Infof("Deleted %d recipes for owner %s", result.DeletedCount, owner)
 	return nil
 }
 

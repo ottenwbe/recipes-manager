@@ -44,6 +44,8 @@ func OnAuthenticatedWithTypeCallback(repo AccountRepository, expectedType models
 
 // findAccountFromClaims extracts the email claim, looks up the corresponding
 // account in the repository and stores it in the gin context.
+// SECURITY: If an account exists by email but with a different OIDC identity,
+// this is treated as a potential account takeover attempt and is rejected.
 func findAccountFromClaims(c *gin.Context, repo AccountRepository, claims map[string]interface{}) (*models.Account, error) {
 	email, ok := claims["email"].(string)
 	if !ok || len(email) == 0 {
@@ -63,7 +65,19 @@ func findAccountFromClaims(c *gin.Context, repo AccountRepository, claims map[st
 	}
 	acc, err := repo.FindAccountByIdentity(issuer, subject)
 	if err != nil {
-		return nil, errors.New("account not found")
+		// Account not found by OIDC identity, try by email
+		acc, err = repo.FindAccountByEmail(email)
+		if err != nil {
+			return nil, errors.New("account not found")
+		}
+		// SECURITY CRITICAL: Account exists by email but with DIFFERENT OIDC identity
+		// This could be an account takeover attempt.
+		// Check if the existing account has a different OIDC identity
+		if acc.OIDCIssuer != issuer || acc.OIDCSubject != subject {
+			// Reject this authentication attempt to prevent account takeover
+			return nil, errors.New("OIDC identity mismatch - account exists with different identity")
+		}
+		// Found by email with matching OIDC identity - this can happen when Keycloak is redeployed
 	}
 
 	// Store the account in the context for downstream handlers

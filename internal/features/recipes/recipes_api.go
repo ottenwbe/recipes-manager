@@ -36,6 +36,14 @@ const (
 	OWNER = "owner"
 )
 
+// Security Constants for input validation
+const (
+	MaxRecipeNameLength  = 200
+	MaxRecipeDescLength  = 5000
+	MaxSearchQueryLength = 200
+	MaxPictureNameLength = 255
+)
+
 // API for recipes
 type API struct {
 	handler  server.Handler
@@ -129,13 +137,45 @@ func (rAPI *API) getNumberOfRecipes(c *server.APICallContext) {
 // @Param name path string true "Name of Picture"
 // @Produce json
 // @Success 200 {object} models.RecipePicture
-// @Router /recipes/r/{recipe}/pictures/{name} [get]
+// @Router /recipes/{recipe}/pictures/{name} [get]
 func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
 	name := c.Param(NAME)
+
+	// SECURITY: Check visibility/ownership before returning picture
+	// Get the recipe to check visibility
+	recipe := rAPI.recipes.Get(recipeID)
+	if recipe.ID == models.InvalidRecipeID() {
+		// SECURITY: Use generic error to prevent resource enumeration
+		log.WithFields(log.Fields{
+			"recipe_id":    recipeID,
+			"picture_name": name,
+		}).Debug("Recipe not found")
+		c.JSON(http.StatusNotFound, server.H{"error": "resource not found"})
+		return
+	}
+
+	// Check if user is authenticated and has access
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+
+	// Check visibility - user can only see public recipes or their own private recipes
+	if recipe.Visibility == models.VisibilityPrivate && (acc == nil || recipe.Owner != acc.ID) {
+		c.JSON(http.StatusForbidden, server.H{"error": "resource not found"})
+		return
+	}
+
 	picture := rAPI.recipes.Picture(recipeID, name)
 	if picture.ID == models.InvalidRecipeID() {
-		c.JSON(http.StatusNotFound, server.H{"error": "picture not found", "id": recipeID, "name": name})
+		// SECURITY: Use generic error to prevent resource enumeration
+		log.WithFields(log.Fields{
+			"recipe_id":    recipeID,
+			"picture_name": name,
+		}).Debug("Picture not found")
+		c.JSON(http.StatusNotFound, server.H{"error": "resource not found"})
 	} else {
 		c.JSON(http.StatusOK, picture)
 	}
@@ -143,27 +183,40 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 
 // getRandomRecipe example
 // @Summary Get a Random models.Recipe
-// @Description A random recipe is returned
+// @Description A random recipe is returned. Requires authentication (Phase 1). Returns only accessible recipes (public + user's private) for Phase 2.
 // @Tags Recipes
 // @Param servings query int false "Number of Servings"
 // @Produce json
 // @Success 200 {object} models.Recipe
+// @Failure 401 {object} map[string]string
 // @Router /recipes-random [get]
 func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
+	// Phase 1: Require authentication for all recipe read operations
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+	if acc == nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+
 	query := c.Request.URL.Query()
 	servings := extractServings(query)
 
-	recipe := rAPI.recipes.Random()
+	// Phase 2: Use RandomAccessible to get only accessible recipes
+	recipe := rAPI.recipes.RandomAccessible(acc.ID)
 
 	if recipe.ID == models.InvalidRecipeID() {
-		c.JSON(http.StatusNotFound, server.H{"error": "no recipes found"})
+		c.JSON(http.StatusNotFound, server.H{"error": "no accessible recipes found"})
 		return
 	}
 
 	// Populate owner name
 	if recipe.Owner != models.AccID(uuid.Nil) && rAPI.accounts != nil {
-		if acc, err := rAPI.accounts.GetAccountByID(recipe.Owner); err == nil && acc != nil {
-			recipe.OwnerName = acc.Name
+		if accData, err := rAPI.accounts.GetAccountByID(recipe.Owner); err == nil && accData != nil {
+			recipe.OwnerName = accData.Name
 		}
 	}
 
@@ -186,7 +239,20 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 	recipeID := models.NewRecipeIDFromString(c.Param("recipe"))
 	recipe := rAPI.recipes.Get(recipeID)
 	if recipe.ID == models.InvalidRecipeID() {
-		c.JSON(http.StatusNotFound, server.H{"error": "recipe not found", "id": recipeID})
+		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
+		return
+	}
+
+	// SECURITY: Check visibility/ownership before returning pictures
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+
+	// Check visibility - user can only see public recipes or their own private recipes
+	if recipe.Visibility == models.VisibilityPrivate && (acc == nil || recipe.Owner != acc.ID) {
+		c.JSON(http.StatusForbidden, server.H{"error": "resource not found"})
 		return
 	}
 
@@ -196,7 +262,7 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 
 // getRecipes example
 // @Summary Get Recipes
-// @Description A list of ids of recipes is returned
+// @Description A list of ids of recipes is returned. Requires authentication (Phase 1).
 // @Tags Recipes
 // @Param name query string false "Search for a specific name"
 // @Param description query string false "Search for a specific term in a description"
@@ -204,17 +270,44 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 // @Param owner query string false "Filter by owner account id (UUID)"
 // @Produce json
 // @Success 200 {object} models.RecipeList
+// @Failure 401 {object} map[string]string
+// @Failure 403 {object} map[string]string
 // @Router /recipes [get]
 func (rAPI *API) getRecipes(c *server.APICallContext) {
+	// Phase 1: Require authentication for all recipe read operations
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+	if acc == nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
 
 	query := c.Request.URL.Query()
 
 	searchFilter := extractSearchFilter(query)
 
+	// If owner filter is specified and doesn't match authenticated user, return empty
+	// (for Phase 2: users can only see their own private recipes)
+	if searchFilter.Owner != models.AccID(uuid.Nil) && searchFilter.Owner != acc.ID {
+		// Non-owners cannot filter by other owners
+		c.JSON(http.StatusForbidden, server.H{"error": "cannot filter by other user's recipes"})
+		return
+	}
+
 	debugFilterJSON, _ := json.Marshal(searchFilter)
 	log.WithField("json", string(debugFilterJSON)).Debug("Get Recipes")
 
-	c.JSON(http.StatusOK, rAPI.recipes.IDs(searchFilter))
+	// Phase 2: Use IDsAccessible to filter by visibility
+	// If no owner filter, return only accessible recipes (public + user's private)
+	if searchFilter.Owner == models.AccID(uuid.Nil) {
+		c.JSON(http.StatusOK, rAPI.recipes.IDsAccessible(searchFilter, acc.ID))
+	} else {
+		// If owner filter is set (and matches auth user), return all their recipes
+		c.JSON(http.StatusOK, rAPI.recipes.IDs(searchFilter))
+	}
 }
 
 // getMyRecipes example
@@ -228,7 +321,11 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 	acc, err := currentAccount(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+	if acc == nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
 		return
 	}
 
@@ -240,14 +337,27 @@ func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 
 // getRecipe documentation
 // @Summary Get a specific models.Recipe
-// @Description A specific recipe is returned
+// @Description A specific recipe is returned. Requires authentication (Phase 1).
 // @Tags Recipes
 // @Param servings query int false "Number of Servings"
 // @Param recipe path string true "models.Recipe ID"
 // @Produce json
 // @Success 200 {object} models.Recipe
-// @Router /recipes/r/{recipe} [get]
+// @Failure 401 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Router /recipes/{recipe} [get]
 func (rAPI *API) getRecipe(c *server.APICallContext) {
+	// Phase 1: Require authentication for all recipe read operations
+	acc, err := currentAccount(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+	if acc == nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+
 	recipeIDS := c.Param(RECIPE)
 	recipeID := models.NewRecipeIDFromString(recipeIDS)
 
@@ -257,14 +367,20 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 	recipe := rAPI.recipes.Get(recipeID)
 
 	if recipe.ID == models.InvalidRecipeID() {
-		c.JSON(http.StatusNotFound, server.H{"error": "recipe not found", "id": recipeIDS})
+		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeIDS})
+		return
+	}
+
+	// Phase 2: Check visibility - user can only see public recipes or their own private recipes
+	if recipe.Visibility == models.VisibilityPrivate && recipe.Owner != acc.ID {
+		c.JSON(http.StatusForbidden, server.H{"error": "recipe is private", "id": recipeIDS})
 		return
 	}
 
 	// Populate owner name
 	if recipe.Owner != models.AccID(uuid.Nil) && rAPI.accounts != nil {
-		if acc, err := rAPI.accounts.GetAccountByID(recipe.Owner); err == nil && acc != nil {
-			recipe.OwnerName = acc.Name
+		if accData, err := rAPI.accounts.GetAccountByID(recipe.Owner); err == nil && accData != nil {
+			recipe.OwnerName = accData.Name
 		}
 	}
 
@@ -287,7 +403,7 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string
 // @Failure 403 {object} map[string]string
 // @Failure 404 {object} map[string]string
-// @Router /recipes/r/{recipe} [put]
+// @Router /recipes/{recipe} [put]
 func (rAPI *API) putRecipe(c *server.APICallContext) {
 
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
@@ -296,14 +412,18 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 	// 1. Check if recipe is valid
 	existing := rAPI.recipes.Get(recipeID)
 	if existing.ID == models.InvalidRecipeID() {
-		c.JSON(http.StatusNotFound, server.H{"error": "recipe not found", "id": recipeID})
+		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
 		return
 	}
 
 	// 2. Verify ownership
 	acc, err := currentAccount(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+	if acc == nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
 		return
 	}
 	if existing.Owner != acc.ID {
@@ -318,7 +438,31 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 		return
 	}
 
-	// 4. Perform the update; the ID and the owner from the URL/existing recipe are authoritative.
+	// 4. Validate input using security constants
+	if len(recipe.Name) > MaxRecipeNameLength {
+		c.JSON(http.StatusBadRequest, server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength})
+		return
+	}
+	if len(recipe.Description) > MaxRecipeDescLength {
+		c.JSON(http.StatusBadRequest, server.H{"error": "recipe description too long", "max_length": MaxRecipeDescLength})
+		return
+	}
+	// Servings validation: ensure it's within reasonable bounds (1-100)
+	// Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0
+	if recipe.Servings < 1 || recipe.Servings > 100 {
+		c.JSON(http.StatusBadRequest, server.H{"error": "servings must be between 1 and 100"})
+		return
+	}
+	// Validate/normalize visibility: empty means public (legacy clients)
+	if recipe.Visibility == "" {
+		recipe.Visibility = models.VisibilityPublic
+	}
+	if recipe.Visibility != models.VisibilityPublic && recipe.Visibility != models.VisibilityPrivate {
+		c.JSON(http.StatusBadRequest, server.H{"error": "invalid visibility value", "id": recipeID})
+		return
+	}
+
+	// 5. Perform the update; the ID and the owner from the URL/existing recipe are authoritative.
 	// UpdateByOwner makes the ownership check atomic with the update.
 	recipe.ID = recipeID          // Ensure the ID from the URL is used, not from the body
 	recipe.Owner = existing.Owner // The owner cannot be changed via update
@@ -346,7 +490,7 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 func (rAPI *API) postRecipes(c *server.APICallContext) {
 	acc, err := currentAccount(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
 		return
 	}
 
@@ -356,9 +500,32 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 		return
 	}
 
+	// SECURITY: Enforce input validation using security constants
+	if len(recipe.Name) > MaxRecipeNameLength {
+		c.JSON(http.StatusBadRequest, server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength})
+		return
+	}
+	if len(recipe.Description) > MaxRecipeDescLength {
+		c.JSON(http.StatusBadRequest, server.H{"error": "recipe description too long", "max_length": MaxRecipeDescLength})
+		return
+	}
+	// Servings validation: ensure it's within reasonable bounds (1-100)
+	// Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0
+	if recipe.Servings < 1 || recipe.Servings > 100 {
+		c.JSON(http.StatusBadRequest, server.H{"error": "servings must be between 1 and 100"})
+		return
+	}
+
 	recipe.ID = models.NewRecipeID() // Assign a new ID, ignoring any client-provided ID
-	recipe.Owner = acc.ID            // The owner is always the authenticated account, not the client
-	recipe.OwnerName = acc.Name      // Set the owner name
+	// Set owner if authenticated; otherwise leave as empty UUID for unauthenticated writes (dev mode)
+	if acc != nil {
+		recipe.Owner = acc.ID
+		recipe.OwnerName = acc.Name
+	}
+	// Set default visibility to public if not specified
+	if recipe.Visibility == "" {
+		recipe.Visibility = models.VisibilityPublic
+	}
 	if err := rAPI.recipes.Insert(&recipe); err != nil {
 		c.JSON(http.StatusInternalServerError, server.H{"error": "could not persist recipe"})
 	} else {
@@ -376,19 +543,23 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string
 // @Failure 403 {object} map[string]string
 // @Failure 404 {object} map[string]string
-// @Router /recipes/r/{recipe} [delete]
+// @Router /recipes/{recipe} [delete]
 func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
 
 	existing := rAPI.recipes.Get(recipeID)
 	if existing.ID == models.InvalidRecipeID() {
-		c.JSON(http.StatusNotFound, server.H{"error": "recipe not found", "id": recipeID})
+		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
 		return
 	}
 
 	acc, err := currentAccount(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return
+	}
+	if acc == nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
 		return
 	}
 	if existing.Owner != acc.ID {
@@ -411,8 +582,14 @@ func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 
 // currentAccount returns the account of the authenticated user from the gin
 // context (set by the auth middleware under account.AccountContextKey).
-// When keycloak authentication is disabled, writes require the explicit
-// security.allowUnauthenticatedWrites development setting.
+// When keycloak authentication is disabled, operations require the explicit
+// security.allowUnauthenticatedWrites development setting, which allows the
+// API to be exercised without an authenticated account.
+//
+// In that development mode we return a placeholder account whose ID is the
+// nil UUID. This keeps acc non-nil so handlers can safely use acc.ID (e.g. for
+// visibility filtering and ownership checks) without special-casing nil;
+// recipes created in dev mode are owned by the nil UUID.
 func currentAccount(c *server.APICallContext) (*models.Account, error) {
 	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
 		if !config.Config.GetBool(auth.AllowUnauthenticatedWritesCfg) {

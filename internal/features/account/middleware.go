@@ -11,6 +11,16 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+const (
+	// SecurityRequireAuthForReadCfg is the config key for requiring authentication for read operations
+	SecurityRequireAuthForReadCfg = "security.requireAuthenticationForRead"
+)
+
+func init() {
+	// Default: require authentication for read operations (Phase 1)
+	config.Config.SetDefault(SecurityRequireAuthForReadCfg, true)
+}
+
 // exemptPathPrefixes are the path prefixes that do not require authentication
 // for any HTTP method, e.g., "/api/v1/auth" for login endpoints or
 // "/health" for infra endpoints.
@@ -22,7 +32,17 @@ var exemptPathPrefixes = []string{
 // exemptGETPathPrefixes are path prefixes that allow unauthenticated read-only
 // (GET) access, e.g., viewing recipes. Writes on the same paths still require
 // authentication.
-var exemptGETPathPrefixes = []string{"/api/v1/recipes"}
+// For Phase 1, this is controlled by SecurityRequireAuthForReadCfg configuration.
+// When requireAuthenticationForRead is true, /api/v1/recipes is NOT in this list.
+func getExemptGETPathPrefixes() []string {
+	requireAuthForRead := config.Config.GetBool(SecurityRequireAuthForReadCfg)
+	if requireAuthForRead {
+		// Phase 1: Require authentication for all recipe read operations
+		return []string{}
+	}
+	// Backward compatibility: Allow unauthenticated read access
+	return []string{"/api/v1/recipes"}
+}
 
 // NewAuthMiddleware creates a gin authentication middleware that authenticates
 // api calls via keycloak. The actual token verification is delegated to a
@@ -63,7 +83,7 @@ func newAuthMiddleware(onAuthenticated func(c *gin.Context, claims map[string]in
 		provider,
 		keyCloakConfig,
 		exemptPathPrefixes,
-		exemptGETPathPrefixes,
+		getExemptGETPathPrefixes(),
 		onAuthenticatedWithIssuer,
 	)
 }
