@@ -11,8 +11,7 @@ This feature introduces **ownership** for recipes, ensuring that every recipe is
 
 1. **Mandatory Ownership**: Every recipe must be associated with an owner (account)
 2. **Exclusive Edit Rights**: Only the owner can create, update, or delete their recipes
-3. **Public Read Access**: All authenticated and unauthenticated users can view recipes
-4. **Audit Trail**: Track which account owns each recipe for accountability
+3. **Audit Trail**: Track which account owns each recipe for accountability
 
 ### 🚫 Non-Goals
 
@@ -28,15 +27,7 @@ This feature introduces **ownership** for recipes, ensuring that every recipe is
 ### As a logged-in user:
 - I want to create recipes that are automatically associated with my account
 - I want to edit and delete only my own recipes
-- I want to view all recipes (including those owned by others)
 - I want to see which recipes I own
-
-### As an administrator:
-- I want to query recipes by owner for management purposes
-- I want to ensure no recipe exists without an owner
-
-### As an unauthenticated user:
-- I want to view recipes (read-only)
 
 ---
 
@@ -117,7 +108,7 @@ the recipe.
 - ✅ **Response**: `201` + created recipe JSON including owner
 
 **Update Recipe (`PUT /api/v1/recipes/:recipe`)**
-- ✅ **Change**: Verify requester is the owner (403 Forbidden if not owner, 404 if recipe does not exist, 401 if unauthenticated)
+- ✅ **Change**: Verify requester is the owner (403 Forbidden if not owner, 404 if recipe does not exist, 401 if not authenticated)
 - ✅ **Response**: `204 No Content` (unchanged); the update preserves both `ID` and `Owner` of the existing recipe
 
 **Delete Recipe (`DELETE /api/v1/recipes/:recipe`)**
@@ -125,16 +116,18 @@ the recipe.
 - ✅ **Response**: `204 No Content` (unchanged)
 
 **Get Recipe (`GET /api/v1/recipes/:recipe`)**
-- ✅ **No Change**: Everyone can view (public read, see "Public read access" below)
+- ✅ **Authentication**: Required (401 if not authenticated)
+- ✅ **Change**: Verify requester is the owner (403 Forbidden if not owner, 404 if recipe does not exist)
 - ✅ **Response**: Includes owner in response
 
 **List Recipes (`GET /api/v1/recipes`)**
-- ✅ **No Change**: Everyone can list
+- ✅ **Authentication**: Required (401 if not authenticated)
+- ✅ **Change**: Verify requester is the owner (returns only owned recipes)
 - ✅ **Added**: `owner` query parameter filters by owner account id (UUID)
 
 **New Endpoint: Get My Recipes (`GET /api/v1/recipes/me`)**
 - ✅ **New**: Returns only recipes owned by authenticated user (`ListByOwner(acc.ID)`)
-- ✅ **Authentication**: Required (401 if unauthenticated)
+- ✅ **Authentication**: Required (401 if not authenticated)
 - ✅ **Filter**: `owner == currentUser.ID`
 - Note: the static route `/recipes/me` coexists with `/recipes/:recipe` (same as the existing `/recipes-random`, `/recipes-count`)
 
@@ -205,7 +198,7 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 }
 ```
 
-**Update Recipe Handler:** *(as built; 404 if missing, 401 if unauthenticated, 403 if not owner, 204 on success; both `ID` and `Owner` of the existing recipe are preserved because `Update` is a whole-document `ReplaceOne`)*
+**Update Recipe Handler:** *(as built; 404 if missing, 401 if not authenticated, 403 if not owner, 204 on success; both `ID` and `Owner` of the existing recipe are preserved because `Update` is a whole-document `ReplaceOne`)*
 ```go
 func (rAPI *API) putRecipe(c *server.APICallContext) {
     recipeID := models.NewRecipeIDFromString(c.Param(RECIPE)) // route param is ":recipe"
@@ -356,12 +349,12 @@ balancers) and under `/api/v1/`; both are exempt from authentication.
 - [x] Update `deleteRecipe` to verify ownership (404/401/403, 204)
 - [x] Add `GET /api/v1/recipes/me` endpoint
 - [x] `getRecipe`/`getRecipes` responses include owner automatically
-- [x] GET-only auth exemptions for public recipe reads (`exemptGETPathPrefixes`)
+- [x] Authentication required for all recipe operations
 
 ### Phase 4: Testing
-- [x] Add unit tests for new service methods (`ListByOwner`, `RecipeToBsonM`, `isPathExempt`)
+- [x] Add unit tests for new service methods (`ListByOwner`, `RecipeToBsonM`)
 - [x] Add integration tests for ownership validation (`recipes_ownership_test.go`)
-- [x] Test edge cases (unauthenticated access, wrong owner, dev mode without Keycloak)
+- [x] Test edge cases (wrong owner, dev mode without Keycloak)
 
 ### Phase 5: Documentation
 - [x] Update Swagger annotations (`swag init`)
@@ -482,11 +475,10 @@ if recipe.Owner != currentUser.ID {
 
 2. **Should we support transferring recipe ownership?**
    - Current: No (not in scope)
-   - Future: Maybe via admin API
 
 3. **Should we add an endpoint to get recipes by a specific user (not just current user)?**
    - Option: `GET /api/v1/users/{userId}/recipes`
-   - Privacy: Only show if requester is the user or admin
+   - Privacy: Only show if requester is the user
 
 4. **Should we add pagination to the my recipes endpoint?**
    - Likely yes, if users have many recipes
