@@ -262,11 +262,9 @@ func NewOIDCAccount(name, firstName, lastName, issuer, subject string, accountTy
 type SourceType string
 
 const (
-	// GoogleDriveSource is a Google Drive source (Phase 1)
+	// GoogleDriveSource is a Google Drive source
 	GoogleDriveSource SourceType = "google-drive"
-	// DropboxSource is a Dropbox source (Future Phase)
-	DropboxSource SourceType = "dropbox"
-	// LocalSource is a local filesystem source (for testing, Phase 1)
+	// LocalSource is a local filesystem source (for testing)
 	LocalSource SourceType = "local"
 )
 

@@ -212,7 +212,7 @@ var _ = Describe("recipe ownership", func() {
 		It("POST returns 401 when no account is authenticated", func() {
 			handler := newAPIHandler() // no account middleware
 
-			body, _ := json.Marshal(models.Recipe{Name: "anonymous"})
+			body, _ := json.Marshal(models.Recipe{Name: "anonymous", Servings: 1})
 			rec := doRequest(handler, http.MethodPost, "/api/v1/recipes", body)
 
 			Expect(rec.Code).To(Equal(http.StatusUnauthorized))
@@ -222,7 +222,7 @@ var _ = Describe("recipe ownership", func() {
 			config.Config.SetDefault(auth.KeycloakEnabledCfg, false)
 			handler := newAPIHandler()
 
-			body, _ := json.Marshal(models.Recipe{Name: "dev-mode"})
+			body, _ := json.Marshal(models.Recipe{Name: "dev-mode", Servings: 1})
 			rec := doRequest(handler, http.MethodPost, "/api/v1/recipes", body)
 			Expect(rec.Code).To(Equal(http.StatusUnauthorized))
 		})
@@ -232,7 +232,7 @@ var _ = Describe("recipe ownership", func() {
 			config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, true)
 			handler := newAPIHandler()
 
-			body, _ := json.Marshal(models.Recipe{Name: "dev-mode"})
+			body, _ := json.Marshal(models.Recipe{Name: "dev-mode", Servings: 1})
 			rec := doRequest(handler, http.MethodPost, "/api/v1/recipes", body)
 
 			Expect(rec.Code).To(Equal(http.StatusCreated))
@@ -250,7 +250,7 @@ var _ = Describe("recipe ownership", func() {
 			defer func() { _ = recipeDB.Remove(recipe.ID) }()
 
 			handler := newAPIHandler(withAccount(ownerB))
-			body, _ := json.Marshal(models.Recipe{Name: "hijacked"})
+			body, _ := json.Marshal(models.Recipe{Name: "hijacked", Servings: 1})
 			rec := doRequest(handler, http.MethodPut, "/api/v1/recipes/"+recipe.ID.String(), body)
 
 			Expect(rec.Code).To(Equal(http.StatusForbidden))
@@ -264,7 +264,7 @@ var _ = Describe("recipe ownership", func() {
 			defer func() { _ = recipeDB.Remove(recipe.ID) }()
 
 			handler := newAPIHandler(withAccount(ownerA))
-			body, _ := json.Marshal(models.Recipe{Name: "renamed", Owner: ownerB.ID}) // client tries to change the owner
+			body, _ := json.Marshal(models.Recipe{Name: "renamed", Owner: ownerB.ID, Servings: 1}) // client tries to change the owner
 			rec := doRequest(handler, http.MethodPut, "/api/v1/recipes/"+recipe.ID.String(), body)
 
 			Expect(rec.Code).To(Equal(http.StatusNoContent))
