@@ -1477,12 +1477,10 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "google-drive",
-                "dropbox",
                 "local"
             ],
             "x-enum-varnames": [
                 "GoogleDriveSource",
-                "DropboxSource",
                 "LocalSource"
             ]
         },

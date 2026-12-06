@@ -122,12 +122,10 @@ definitions:
   models.SourceType:
     enum:
     - google-drive
-    - dropbox
     - local
     type: string
     x-enum-varnames:
     - GoogleDriveSource
-    - DropboxSource
     - LocalSource
   models.Visibility:
     enum:
