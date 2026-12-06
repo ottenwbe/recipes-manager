@@ -4,15 +4,14 @@
 
 This feature introduces the ability to configure external recipe sources on a per-account basis. **Phase 1 is restricted to Google Drive only**, as it's already implemented in the non-account version. Each user can connect their own Google Drive account and import/export recipes to/from their personal storage. This enables a multi-user deployment where each user manages their own external integrations.
 
-**Note**: While the design supports multiple source types (Google Drive, Dropbox, etc.), the initial implementation focuses solely on Google Drive to maintain scope and leverage existing code.
+**Note**: The design supports Google Drive as the source type, and the implementation focuses solely on Google Drive.
 
 ### **📌 Implementation Approach: Extend the Existing `sources` Package**
 
 **Decision: extend the existing `internal/features/sources` package** — do *not* create a parallel `account_sources` package. The `SourceClient` interface already declares per-account methods (`ConnectOAuthForAccount`, `ConnectedForAccount`, `RecipesForAccount`, `DisconnectAccount` in `source.go`), and `SourceDescription` already has an `AccountID` field — so the per-account support is half-built already and the new mapping model (`AccountSource`) plus its repository belong in the same package.
 
-The existing `sources` package will be extended to support both:
-1. **Global sources** - Existing behavior, shared across all users
-2. **Account-specific sources** - New behavior, each user has their own source connections
+The existing `sources` package will be extended to support:
+1. **Account-specific sources** - Each user has their own source connections
 
 **Key Changes Required:**
 1. Add `AccountSource` model + repository (per-account mappings) — see §1
@@ -37,7 +36,6 @@ The existing `sources` package will be extended to support both:
 5. **Seamless Experience**: Import/export operations work with the authenticated user's Google Drive
 
 **Future Phases:**
-- Extend to other source types (Dropbox, OneDrive, etc.)
 - Add source type discovery
 - Support source templates
 
@@ -63,19 +61,11 @@ The existing `sources` package will be extended to support both:
 - I want to see the sync status of my Google Drive
 - I want to manually trigger a sync for my Google Drive
 
-**Future:**
-- Connect other cloud storage providers (Dropbox, OneDrive, etc.)
-
-### **As an administrator:**
-- I want to see which users have connected sources
-- I want to understand source usage across the system
-- I want to disable specific source types if needed
-
 ---
 
 ## 🏗️ Technical Design
 
-**Note**: This design describes a generic multi-source architecture, but **Phase 1 implementation is limited to Google Drive only**. All examples and code snippets will focus on Google Drive, while the architecture supports future expansion to other source types.
+**Note**: This design describes the architecture for Google Drive source integration. All examples and code snippets focus on Google Drive.
 
 **Implementation Strategy**: Extend the existing `internal/features/sources` package for account-specific sources. The old global source flow (global endpoints, full-scope Drive connection, plaintext token file) has been removed — per-account connections only.
 
@@ -88,11 +78,9 @@ The existing `sources` package will be extended to support both:
 type SourceType string
 
 const (
-	// GoogleDriveSource is a Google Drive source (Phase 1)
+	// GoogleDriveSource is a Google Drive source
 	GoogleDriveSource SourceType = "google-drive"
-	// DropboxSource is a Dropbox source (Future Phase)
-	DropboxSource SourceType = "dropbox"
-	// LocalSource is a local filesystem source (for testing, Phase 1)
+	// LocalSource is a local filesystem source (for testing)
 	LocalSource SourceType = "local"
 )
 
@@ -233,18 +221,6 @@ Response (200):
     "lastSyncedAt": "2024-12-18T11:00:00Z",
     "syncStatus": "synced",
     "enabled": true
-  },
-  {
-    "id": "acc123-source789",
-    "accountId": "acc123",
-    "sourceId": "src789",
-    "type": "dropbox",
-    "name": "My Dropbox",
-    "connectedAt": "2024-12-17T14:30:00Z",
-    "lastSyncedAt": "2024-12-18T10:30:00Z",
-    "syncStatus": "error",
-    "enabled": true
-  }
 ]
 ```
 
