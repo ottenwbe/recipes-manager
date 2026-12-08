@@ -1389,7 +1389,7 @@ const docTemplate = `{
                     ]
                 },
                 "type": {
-                    "description": "Type is the type of source (e.g., \"google-drive\", \"local\")",
+                    "description": "Type is the type of source (e.g., \"google-drive\", \"dropbox\")",
                     "allOf": [
                         {
                             "$ref": "#/definitions/models.SourceType"

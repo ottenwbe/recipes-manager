@@ -52,7 +52,7 @@ definitions:
       type:
         allOf:
         - $ref: '#/definitions/models.SourceType'
-        description: Type is the type of source (e.g., "google-drive", "local")
+        description: Type is the type of source (e.g., "google-drive", "dropbox")
     type: object
   models.Ingredients:
     properties:
