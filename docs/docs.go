@@ -1369,7 +1369,7 @@ const docTemplate = `{
                     ]
                 },
                 "type": {
-                    "description": "Type is the type of source (e.g., \"google-drive\", \"dropbox\")",
+                    "description": "Type is the type of source (e.g., \"google-drive\", \"\")",
                     "allOf": [
                         {
                             "$ref": "#/definitions/models.SourceType"
@@ -1477,12 +1477,12 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "google-drive",
-                "dropbox",
+                "",
                 "local"
             ],
             "x-enum-varnames": [
                 "GoogleDriveSource",
-                "DropboxSource",
+                "",
                 "LocalSource"
             ]
         },

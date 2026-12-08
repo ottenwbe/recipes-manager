@@ -49,7 +49,7 @@ type State struct {
 	AccountID models.AccID
 	// SourceID is the source ID for account-specific OAuth flows
 	SourceID string
-	// SourceType is the type of source (e.g., google-drive, dropbox)
+	// SourceType is the type of source (e.g., google-drive, local)
 	SourceType models.SourceType
 	// PKCEVerifier binds the authorization code exchange to the initiating login request.
 	PKCEVerifier string

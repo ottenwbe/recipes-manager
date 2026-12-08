@@ -75,7 +75,7 @@ var _ = Describe("AccountSourceService", func() {
 
 	BeforeEach(func() {
 		repo = newMockAccountSourceRepository()
-		service = NewAccountSourceService(repo, nil, nil) // nil drive client and sources must be tolerated
+		service = NewAccountSourceService(repo, nil, nil, nil) // nil drive client, local client, and sources must be tolerated
 	})
 
 	Describe("CreateAccountSource", func() {
@@ -161,12 +161,16 @@ var _ = Describe("AccountSourceService", func() {
 
 	Describe("StartOAuthFlow", func() {
 		It("rejects an empty redirect URL", func() {
-			_, err := service.StartOAuthFlow(accID, "src", "")
+			as, err := service.CreateAccountSource(accID, models.GoogleDriveSource, "test")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = service.StartOAuthFlow(accID, as.SourceID, "")
 			Expect(err).To(HaveOccurred())
 		})
 
 		It("rejects a redirect URL that is not on the allowlist (open redirect)", func() {
-			_, err := service.StartOAuthFlow(accID, "src", "http://evil.example.com/steal")
+			as, err := service.CreateAccountSource(accID, models.GoogleDriveSource, "test")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = service.StartOAuthFlow(accID, as.SourceID, "http://evil.example.com/steal")
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("allowlist"))
 		})

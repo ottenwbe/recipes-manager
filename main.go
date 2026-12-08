@@ -138,11 +138,20 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 		}
 		driveClient = sources.OpenNewGoogleDriveConnection()
 	} else {
-		log.Info("Google Drive integration disabled (drive.enabled=false) — account sources unavailable")
+		log.Info("Google Drive integration disabled (drive.enabled=false)")
+	}
+
+	// Create LocalClient for account-specific operations (only when Local is enabled)
+	var localClient *sources.LocalClient
+	if sources.IsLocalEnabled() {
+		localClient = sources.NewLocalClient()
+		log.Info("Local source integration enabled")
+	} else {
+		log.Info("Local source integration disabled (local.enabled=false)")
 	}
 
 	// Create services
-	accountSourceService := sources.NewAccountSourceService(accountSourceRepo, driveClient, srcRepository)
+	accountSourceService := sources.NewAccountSourceService(accountSourceRepo, driveClient, localClient, srcRepository)
 	syncService := sources.NewSyncService(accountSourceRepo, srcRepository, recipesDB)
 
 	corsOrigin := config.Config.GetString(server.CorsOriginCfg)

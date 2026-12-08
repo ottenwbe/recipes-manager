@@ -264,8 +264,6 @@ type SourceType string
 const (
 	// GoogleDriveSource is a Google Drive source (Phase 1)
 	GoogleDriveSource SourceType = "google-drive"
-	// DropboxSource is a Dropbox source (Future Phase)
-	DropboxSource SourceType = "dropbox"
 	// LocalSource is a local filesystem source (for testing, Phase 1)
 	LocalSource SourceType = "local"
 )
@@ -296,7 +294,7 @@ type AccountSource struct {
 	// SourceID is the ID of the source configuration
 	SourceID string `json:"sourceId" bson:"sourceId"`
 
-	// Type is the type of source (e.g., "google-drive", "dropbox")
+	// Type is the type of source (e.g., "google-drive", "local")
 	Type SourceType `json:"type" bson:"type"`
 
 	// Name is a user-friendly name for this source connection

@@ -131,7 +131,7 @@ func (a *AccountSourceAPI) getSourceConfig(c *server.APICallContext) {
 
 	c.JSON(http.StatusOK, SourceConfigResponse{
 		DriveEnabled:   IsDriveEnabled(),
-		SupportedTypes: []models.SourceType{models.GoogleDriveSource, models.LocalSource},
+		SupportedTypes: GetEnabledSourceTypes(),
 	})
 }
 
@@ -160,14 +160,19 @@ func (a *AccountSourceAPI) connectAccountSource(c *server.APICallContext) {
 		return
 	}
 
-	// Check if Drive is enabled
-	if request.Type == models.GoogleDriveSource && !IsDriveEnabled() {
-		c.JSON(http.StatusBadRequest, server.H{"error": "Google Drive integration is disabled. Please enable drive.enabled in the configuration."})
-		return
-	}
-
-	// Validate source type
-	if request.Type != models.GoogleDriveSource {
+	// Check if the requested source type is enabled
+	switch request.Type {
+	case models.GoogleDriveSource:
+		if !IsDriveEnabled() {
+			c.JSON(http.StatusBadRequest, server.H{"error": "Google Drive integration is disabled. Please enable drive.enabled in the configuration."})
+			return
+		}
+	case models.LocalSource:
+		if !IsLocalEnabled() {
+			c.JSON(http.StatusBadRequest, server.H{"error": "Local source integration is disabled. Please enable local.enabled in the configuration."})
+			return
+		}
+	default:
 		c.JSON(http.StatusBadRequest, server.H{"error": "unsupported source type"})
 		return
 	}
@@ -571,10 +576,18 @@ func (a *AccountSourceAPI) oauthConnect(c *server.APICallContext) {
 		return
 	}
 
-	// Check if Drive is enabled for Google Drive sources
-	if accountSource.Type == models.GoogleDriveSource && !IsDriveEnabled() {
-		c.JSON(http.StatusBadRequest, server.H{"error": "Google Drive integration is disabled. Please enable drive.enabled in the configuration."})
-		return
+	// Check if the source type is enabled
+	switch accountSource.Type {
+	case models.GoogleDriveSource:
+		if !IsDriveEnabled() {
+			c.JSON(http.StatusBadRequest, server.H{"error": "Google Drive integration is disabled. Please enable drive.enabled in the configuration."})
+			return
+		}
+	case models.LocalSource:
+		if !IsLocalEnabled() {
+			c.JSON(http.StatusBadRequest, server.H{"error": "Local source integration is disabled. Please enable local.enabled in the configuration."})
+			return
+		}
 	}
 
 	// Get redirect URL from query parameter or use default
@@ -676,11 +689,20 @@ func (a *AccountSourceAPI) oauthCallback(c *server.APICallContext) {
 		return
 	}
 
-	// Check if Drive is enabled for Google Drive sources
-	if stateObj.SourceType == models.GoogleDriveSource && !IsDriveEnabled() {
-		log.Error("Google Drive integration is disabled. Please enable drive.enabled in the configuration.")
-		c.String(http.StatusBadRequest, "Google Drive integration is disabled")
-		return
+	// Check if the source type is enabled
+	switch stateObj.SourceType {
+	case models.GoogleDriveSource:
+		if !IsDriveEnabled() {
+			log.Error("Google Drive integration is disabled. Please enable drive.enabled in the configuration.")
+			c.String(http.StatusBadRequest, "Google Drive integration is disabled")
+			return
+		}
+	case models.LocalSource:
+		if !IsLocalEnabled() {
+			log.Error("Local source integration is disabled. Please enable local.enabled in the configuration.")
+			c.String(http.StatusBadRequest, "Local source integration is disabled")
+			return
+		}
 	}
 
 	// Complete the OAuth flow
