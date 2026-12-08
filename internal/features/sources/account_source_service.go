@@ -92,6 +92,11 @@ func (s *DefaultAccountSourceService) GetAccountSource(accountID models.AccID, s
 
 // CreateAccountSource creates a new account-source mapping
 func (s *DefaultAccountSourceService) CreateAccountSource(accountID models.AccID, sourceType models.SourceType, name string) (*models.AccountSource, error) {
+	// Check if Drive is enabled for Google Drive sources
+	if sourceType == models.GoogleDriveSource && !IsDriveEnabled() {
+		return nil, errors.New("Google Drive integration is disabled. Please enable drive.enabled in the configuration")
+	}
+
 	// Generate a unique source ID for this account-source mapping
 	sourceID := uuid.New().String()
 
@@ -194,6 +199,9 @@ func (s *DefaultAccountSourceService) DeleteAllAccountSources(accountID models.A
 // OAuthLoginConfigForAccount returns the OAuth configuration with the minimal
 // scope (drive.file for Google Drive) for per-account connections.
 func (s *DefaultAccountSourceService) OAuthLoginConfigForAccount() (*oauth2.Config, error) {
+	if s.driveClient == nil {
+		return nil, errors.New("Google Drive integration is disabled. Please enable drive.enabled in the configuration")
+	}
 	return s.driveClient.oAuthLoginConfigForAccount()
 }
 

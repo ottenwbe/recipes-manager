@@ -82,6 +82,9 @@ func (a *AccountSourceAPI) PrepareAPI(router server.Handler) {
 
 	// Export recipes to account source
 	v1.POST("/accounts/me/sources/:sourceId/recipes", guard(a.exportToAccountSource))
+
+	// Get source configuration (e.g., check if drive is enabled)
+	v1.GET("/accounts/me/sources/config", a.getSourceConfig)
 }
 
 // listAccountSources lists all sources connected to the authenticated account
@@ -110,6 +113,28 @@ func (a *AccountSourceAPI) listAccountSources(c *server.APICallContext) {
 	c.JSON(http.StatusOK, accountSources)
 }
 
+// getSourceConfig returns the source configuration, including whether Drive is enabled
+// @Summary Get source configuration
+// @Description Get source configuration, including whether Google Drive integration is enabled
+// @Tags Account Sources
+// @Produce json
+// @Success 200 {object} SourceConfigResponse
+// @Router /accounts/me/sources/config [get]
+func (a *AccountSourceAPI) getSourceConfig(c *server.APICallContext) {
+	// This endpoint returns configuration info that can be used to determine
+	// which source types are available. Requires authentication to be consistent
+	// with other account source endpoints.
+	if _, err := getAuthenticatedAccount(c); err != nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, SourceConfigResponse{
+		DriveEnabled: IsDriveEnabled(),
+		SupportedTypes: []models.SourceType{models.GoogleDriveSource, models.LocalSource},
+	})
+}
+
 // connectAccountSource connects a new source to the account
 // @Summary Connect account source
 // @Description Connect a new source to the authenticated account
@@ -132,6 +157,12 @@ func (a *AccountSourceAPI) connectAccountSource(c *server.APICallContext) {
 	var request ConnectAccountSourceRequest
 	if err := c.BindJSON(&request); err != nil {
 		c.JSON(http.StatusBadRequest, server.H{"error": "invalid request format"})
+		return
+	}
+
+	// Check if Drive is enabled
+	if request.Type == models.GoogleDriveSource && !IsDriveEnabled() {
+		c.JSON(http.StatusBadRequest, server.H{"error": "Google Drive integration is disabled. Please enable drive.enabled in the configuration."})
 		return
 	}
 
@@ -540,6 +571,12 @@ func (a *AccountSourceAPI) oauthConnect(c *server.APICallContext) {
 		return
 	}
 
+	// Check if Drive is enabled for Google Drive sources
+	if accountSource.Type == models.GoogleDriveSource && !IsDriveEnabled() {
+		c.JSON(http.StatusBadRequest, server.H{"error": "Google Drive integration is disabled. Please enable drive.enabled in the configuration."})
+		return
+	}
+
 	// Get redirect URL from query parameter or use default
 	redirectURL := extractSourceRedirectOrDefault(c.Request.URL.Query())
 
@@ -639,6 +676,13 @@ func (a *AccountSourceAPI) oauthCallback(c *server.APICallContext) {
 		return
 	}
 
+	// Check if Drive is enabled for Google Drive sources
+	if stateObj.SourceType == models.GoogleDriveSource && !IsDriveEnabled() {
+		log.Error("Google Drive integration is disabled. Please enable drive.enabled in the configuration.")
+		c.String(http.StatusBadRequest, "Google Drive integration is disabled")
+		return
+	}
+
 	// Complete the OAuth flow
 	// This will store tokens (encrypted) and mark the source as connected
 	err = a.accountSourceService.CompleteOAuthFlow(acc.ID, sourceID, code)
@@ -715,6 +759,12 @@ type ImportResponse struct {
 type ExportResponse struct {
 	Exported int    `json:"exported"`
 	Message  string `json:"message"`
+}
+
+// SourceConfigResponse represents the source configuration response
+type SourceConfigResponse struct {
+	DriveEnabled   bool                   `json:"driveEnabled"`
+	SupportedTypes []models.SourceType    `json:"supportedTypes"`
 }
 
 // getAuthenticatedAccount retrieves the authenticated account from the context
