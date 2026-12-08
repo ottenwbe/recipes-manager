@@ -130,7 +130,7 @@ func (a *AccountSourceAPI) getSourceConfig(c *server.APICallContext) {
 	}
 
 	c.JSON(http.StatusOK, SourceConfigResponse{
-		DriveEnabled: IsDriveEnabled(),
+		DriveEnabled:   IsDriveEnabled(),
 		SupportedTypes: []models.SourceType{models.GoogleDriveSource, models.LocalSource},
 	})
 }
@@ -763,8 +763,8 @@ type ExportResponse struct {
 
 // SourceConfigResponse represents the source configuration response
 type SourceConfigResponse struct {
-	DriveEnabled   bool                   `json:"driveEnabled"`
-	SupportedTypes []models.SourceType    `json:"supportedTypes"`
+	DriveEnabled   bool                `json:"driveEnabled"`
+	SupportedTypes []models.SourceType `json:"supportedTypes"`
 }
 
 // getAuthenticatedAccount retrieves the authenticated account from the context
