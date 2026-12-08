@@ -44,7 +44,7 @@ func (r *localRecipes) ensureCache() {
 		defer r.mu.Unlock()
 
 		// Ensure the directory exists
-		if err := os.MkdirAll(r.rootDir, 0755); err != nil {
+		if err := os.MkdirAll(r.rootDir, 0750); err != nil {
 			log.WithError(err).Errorf("Failed to create directory %s", r.rootDir)
 			return
 		}
@@ -399,7 +399,7 @@ func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToE
 	}
 
 	// Ensure the directory exists
-	if err := os.MkdirAll(rootDir, 0755); err != nil {
+	if err := os.MkdirAll(rootDir, 0750); err != nil {
 		return 0, fmt.Errorf("failed to create directory %s: %w", rootDir, err)
 	}
 
@@ -413,7 +413,7 @@ func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToE
 		jsonContent := recipe.JSON()
 
 		// Write to file
-		if err := os.WriteFile(filePath, jsonContent, 0644); err != nil {
+		if err := os.WriteFile(filePath, jsonContent, 0600); err != nil {
 			log.WithError(err).Errorf("Failed to export recipe %s to %s", recipe.ID, filePath)
 			continue
 		}
@@ -426,7 +426,7 @@ func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToE
 
 				// For local source, we store the picture link as a simple text file
 				// In a real implementation, you'd download the image
-				if err := os.WriteFile(picFilePath, []byte(picLink), 0644); err != nil {
+				if err := os.WriteFile(picFilePath, []byte(picLink), 0600); err != nil {
 					log.WithError(err).Errorf("Failed to export picture for recipe %s", recipe.ID)
 				}
 			}
@@ -594,7 +594,7 @@ func htmlEscape(s string) string {
 
 // parseRecipeFromFile parses a recipe from a JSON file
 func parseRecipeFromFile(filePath string) (*models.Recipe, map[string]*models.RecipePicture, error) {
-	content, err := os.ReadFile(filePath)
+	content, err := os.ReadFile(filePath) // #nosec G304 -- filePath derived from sanitized recipe name + account-scoped root dir
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read file %s: %w", filePath, err)
 	}
@@ -641,7 +641,7 @@ func parseRecipeFromHTMLFile(filePath string) (*models.Recipe, map[string]*model
 	}
 
 	// If not JSON, try to parse as HTML
-	content, err := os.ReadFile(filePath)
+	content, err := os.ReadFile(filePath) // #nosec G304 -- filePath derived from sanitized recipe name + account-scoped root dir
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read file %s: %w", filePath, err)
 	}
