@@ -136,6 +136,26 @@ const docTemplate = `{
                 }
             }
         },
+        "/accounts/me/sources/config": {
+            "get": {
+                "description": "Get source configuration, including whether Google Drive integration is enabled",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account Sources"
+                ],
+                "summary": "Get source configuration",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sources.SourceConfigResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/accounts/me/sources/{sourceId}": {
             "get": {
                 "description": "Get details of a specific account source",
@@ -1550,6 +1570,20 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                }
+            }
+        },
+        "sources.SourceConfigResponse": {
+            "type": "object",
+            "properties": {
+                "driveEnabled": {
+                    "type": "boolean"
+                },
+                "supportedTypes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.SourceType"
+                    }
                 }
             }
         },

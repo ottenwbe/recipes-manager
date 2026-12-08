@@ -256,12 +256,18 @@ const (
 	DriveConnectionSecretCfg = "drive.connection.secret.file"
 	// DriveRecipesFolderNameCfg key for the configuration
 	DriveRecipesFolderNameCfg = "drive.recipes.folder"
+	// LocalEnabledCfg key for the configuration
+	LocalEnabledCfg = "local.enabled"
+	// LocalDefaultDirectoryCfg key for the default local directory path
+	LocalDefaultDirectoryCfg = "local.default.directory"
 )
 
 func init() {
 	config.Config.SetDefault(DriveEnabledCfg, false)
 	config.Config.SetDefault(DriveConnectionSecretCfg, "client_secret.json")
 	config.Config.SetDefault(DriveRecipesFolderNameCfg, "Rezepte Test")
+	config.Config.SetDefault(LocalEnabledCfg, true)
+	config.Config.SetDefault(LocalDefaultDirectoryCfg, "data/local")
 }
 
 // DriveClient is handling the interaction with Drive.
@@ -532,4 +538,23 @@ func downloadHTML(srv *drive.Service, id string) (io.Reader, error) {
 // IsDriveEnabled checks if the google drive integration is enabled
 func IsDriveEnabled() bool {
 	return config.Config.GetBool(DriveEnabledCfg)
+}
+
+// IsLocalEnabled checks if local source integration is enabled
+func IsLocalEnabled() bool {
+	return config.Config.GetBool(LocalEnabledCfg)
+}
+
+// GetEnabledSourceTypes returns a list of all enabled source types
+func GetEnabledSourceTypes() []models.SourceType {
+	var enabledTypes []models.SourceType
+
+	if IsDriveEnabled() {
+		enabledTypes = append(enabledTypes, models.GoogleDriveSource)
+	}
+	if IsLocalEnabled() {
+		enabledTypes = append(enabledTypes, models.LocalSource)
+	}
+
+	return enabledTypes
 }

@@ -4,9 +4,13 @@ package sources
 
 import (
 	"errors"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ottenwbe/recipes-manager/internal/config"
+	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/internal/server/auth"
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
@@ -63,6 +67,7 @@ type DefaultAccountSourceService struct {
 	oAuthConfig   *oauth2.Config
 	encryptionKey []byte // For encrypting OAuth tokens
 	driveClient   *DriveClient
+	localClient   *LocalClient
 	sources       Sources // registry of per-account source clients (used by sync)
 }
 
@@ -70,11 +75,13 @@ type DefaultAccountSourceService struct {
 func NewAccountSourceService(
 	repository AccountSourceRepository,
 	driveClient *DriveClient,
+	localClient *LocalClient,
 	sources Sources,
 ) *DefaultAccountSourceService {
 	return &DefaultAccountSourceService{
 		repository:  repository,
 		driveClient: driveClient,
+		localClient: localClient,
 		sources:     sources,
 		// encryptionKey and oAuthConfig are optional extras
 	}
@@ -92,6 +99,20 @@ func (s *DefaultAccountSourceService) GetAccountSource(accountID models.AccID, s
 
 // CreateAccountSource creates a new account-source mapping
 func (s *DefaultAccountSourceService) CreateAccountSource(accountID models.AccID, sourceType models.SourceType, name string) (*models.AccountSource, error) {
+	// Check if the requested source type is enabled
+	switch sourceType {
+	case models.GoogleDriveSource:
+		if !IsDriveEnabled() {
+			return nil, errors.New("Google Drive integration is disabled. Please enable drive.enabled in the configuration")
+		}
+	case models.LocalSource:
+		if !IsLocalEnabled() {
+			return nil, errors.New("Local source integration is disabled. Please enable local.enabled in the configuration")
+		}
+	default:
+		return nil, errors.New("unsupported source type")
+	}
+
 	// Generate a unique source ID for this account-source mapping
 	sourceID := uuid.New().String()
 
@@ -110,6 +131,15 @@ func (s *DefaultAccountSourceService) CreateAccountSource(accountID models.AccID
 
 	if err := s.repository.CreateAccountSource(accountSource); err != nil {
 		return nil, err
+	}
+
+	// For local sources, we need to initialize the client with the account
+	if sourceType == models.LocalSource && s.localClient != nil {
+		// Set a default directory for this account under the base local directory
+		// Each account gets its own subdirectory: <base-local-dir>/<account-uuid>/
+		baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
+		defaultDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
+		s.localClient.SetRootDirectory(accountID, defaultDir)
 	}
 
 	return accountSource, nil
@@ -169,11 +199,31 @@ func (s *DefaultAccountSourceService) DeleteAccountSource(accountID models.AccID
 }
 
 // ExportRecipes exports the given recipes to the account's connected source
-func (s *DefaultAccountSourceService) ExportRecipes(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error) {
-	if s.driveClient == nil {
-		return 0, errors.New("no drive client configured")
+func (s *DefaultAccountSourceService) ExportRecipes(accountID models.AccID, sourceID string, recipesToExport []*models.Recipe) (int, error) {
+	// Get the account source to determine the type
+	accountSource, err := s.repository.GetAccountSource(accountID, sourceID)
+	if err != nil {
+		return 0, err
 	}
-	return s.driveClient.ExportRecipesForAccount(accountID, recipes)
+	if accountSource == nil {
+		return 0, errors.New("account source not found")
+	}
+
+	// Handle different source types
+	switch accountSource.Type {
+	case models.GoogleDriveSource:
+		if s.driveClient == nil {
+			return 0, errors.New("no drive client configured")
+		}
+		return s.driveClient.ExportRecipesForAccount(accountID, recipesToExport)
+	case models.LocalSource:
+		if s.localClient == nil {
+			return 0, errors.New("no local client configured")
+		}
+		return s.localClient.ExportRecipesForAccount(accountID, recipesToExport)
+	default:
+		return 0, errors.New("unsupported source type for export")
+	}
 }
 
 // DeleteAllAccountSources removes all source connections of an account and
@@ -194,6 +244,9 @@ func (s *DefaultAccountSourceService) DeleteAllAccountSources(accountID models.A
 // OAuthLoginConfigForAccount returns the OAuth configuration with the minimal
 // scope (drive.file for Google Drive) for per-account connections.
 func (s *DefaultAccountSourceService) OAuthLoginConfigForAccount() (*oauth2.Config, error) {
+	if s.driveClient == nil {
+		return nil, errors.New("Google Drive integration is disabled. Please enable drive.enabled in the configuration")
+	}
 	return s.driveClient.oAuthLoginConfigForAccount()
 }
 
@@ -202,7 +255,27 @@ func (s *DefaultAccountSourceService) OAuthLoginConfigForAccount() (*oauth2.Conf
 // and returns the authorize URL using the minimal scope (drive.file for
 // Google Drive). The redirect URL is validated against the allowlist to
 // prevent open redirects.
+// For Local sources, this sets up the local directory connection instead of OAuth.
 func (s *DefaultAccountSourceService) StartOAuthFlow(accountID models.AccID, sourceID string, redirectURL string) (string, error) {
+	// Get the account source to determine the type
+	accountSource, err := s.repository.GetAccountSource(accountID, sourceID)
+	if err != nil {
+		return "", err
+	}
+	if accountSource == nil {
+		return "", errors.New("account source not found")
+	}
+
+	// Handle LocalSource differently - no OAuth needed
+	if accountSource.Type == models.LocalSource {
+		if s.localClient == nil {
+			return "", errors.New("local source integration is disabled")
+		}
+		// For local sources, we don't need OAuth - just mark as connected
+		// The directory will be configured separately
+		return "", nil // No OAuth URL needed for local sources
+	}
+
 	if redirectURL == "" {
 		return "", errors.New("redirect URL is required")
 	}
@@ -236,6 +309,53 @@ func (s *DefaultAccountSourceService) CompleteOAuthFlow(accountID models.AccID, 
 	}
 	if accountSource == nil {
 		return errors.New("account source not found")
+	}
+
+	// Handle LocalSource differently - no OAuth needed, the code contains the directory path
+	if accountSource.Type == models.LocalSource {
+		if s.localClient == nil {
+			return errors.New("local source integration is disabled")
+		}
+		// For local sources, the "code" parameter contains the directory path
+		// For operational ease, ensure custom directories are under the account's base directory
+		baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
+		accountBaseDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
+
+		// If code is provided, use it as a subdirectory under the account's base directory
+		// If empty, just use the account's base directory
+		var finalDir string
+		if code != "" {
+			// Strip leading slashes from custom path to avoid escaping the base directory
+			customPath := strings.TrimLeft(code, "/")
+			finalDir = filepath.Join(accountBaseDir, customPath)
+		} else {
+			finalDir = accountBaseDir
+		}
+
+		s.localClient.SetRootDirectory(accountID, finalDir)
+
+		// Register the connected client in the per-account source registry so the
+		// sync service can resolve it via ClientByAccount
+		if s.sources != nil {
+			sid, sidErr := SourceIDFromString(sourceID)
+			if sidErr != nil {
+				return sidErr
+			}
+			if err := s.sources.AddForAccount(
+				NewAccountSourceDescription(sid, accountSource.Name, "1.0", accountID),
+				s.localClient, accountID,
+			); err != nil {
+				return err
+			}
+		}
+
+		// Update the account source to mark it as connected
+		accountSource.SyncStatus = models.SyncStatusSynced
+		accountSource.LastSyncedAt = time.Now()
+		accountSource.Enabled = true
+		accountSource.Config["directory"] = finalDir
+
+		return s.repository.UpdateAccountSource(accountSource)
 	}
 
 	// Use DriveClient to complete OAuth flow — stores the token encrypted
@@ -288,17 +408,59 @@ func (s *DefaultAccountSourceService) TriggerSync(accountID models.AccID, source
 		return err
 	}
 
-	// Perform the sync using DriveClient
-	// Get recipes for this account
-	recipes := s.driveClient.RecipesForAccount(accountID)
-	if recipes == nil {
+	// Check which source type and ensure the client is registered
+	sid, err := SourceIDFromString(sourceID)
+	if err != nil {
+		return err
+	}
+
+	// Verify the source client is registered
+	_, err = s.sources.ClientByAccount(accountID, sid)
+	if err != nil {
+		// Try to register it if it's a known type
+		if accountSource.Type == models.LocalSource && s.localClient != nil {
+			if err := s.localClient.ConnectOAuthForAccount(accountID, accountSource.Config["directory"]); err != nil {
+				log.WithError(err).Error("Failed to connect local client")
+			}
+			if err := s.sources.AddForAccount(
+				NewAccountSourceDescription(sid, accountSource.Name, "1.0", accountID),
+				s.localClient, accountID,
+			); err != nil {
+				log.WithError(err).Error("Failed to register local client")
+			}
+		} else if accountSource.Type == models.GoogleDriveSource && s.driveClient != nil {
+			// Drive client should already be registered during OAuth flow
+			if err := s.sources.AddForAccount(
+				NewAccountSourceDescription(sid, accountSource.Name, s.driveClient.Version(), accountID),
+				s.driveClient, accountID,
+			); err != nil {
+				log.WithError(err).Error("Failed to register drive client")
+			}
+		}
+	}
+
+	// For now, just count the recipes to simulate sync
+	// The actual sync will be handled by the syncService.SyncWithCount method
+	var accountRecipes recipes.Recipes
+
+	switch accountSource.Type {
+	case models.LocalSource:
+		if s.localClient != nil {
+			accountRecipes = s.localClient.RecipesForAccount(accountID)
+		}
+	case models.GoogleDriveSource:
+		if s.driveClient != nil {
+			accountRecipes = s.driveClient.RecipesForAccount(accountID)
+		}
+	}
+
+	if accountRecipes == nil {
 		// Not connected yet
 		accountSource.SyncStatus = models.SyncStatusError
 		return s.repository.UpdateAccountSource(accountSource)
 	}
 
-	// For now, just count the recipes to simulate sync
-	recipeCount := recipes.Num()
+	recipeCount := accountRecipes.Num()
 	log.WithFields(log.Fields{
 		"accountID": accountID,
 		"sourceID":  sourceID,
