@@ -272,8 +272,8 @@ var _ = Describe("SyncService", func() {
 
 	It("syncs recipes, assigns ownership to the account and returns the count", func() {
 		client.recipesForAccount[accID] = &fakeRecipes{list: []*models.Recipe{
-			{ID: models.NewRecipeID(), Name: "r1"},
-			{ID: models.NewRecipeID(), Name: "r2"},
+			{ID: models.NewRecipeID(), Name: "r1", Servings: 1},
+			{ID: models.NewRecipeID(), Name: "r2", Servings: 1},
 		}}
 
 		count, err := service.SyncWithCount(accID, srcID)
@@ -332,7 +332,7 @@ var _ = Describe("SyncService", func() {
 	})
 
 	It("rejects overlapping syncs for the same account-source", func() {
-		client.recipesForAccount[accID] = &fakeRecipes{list: []*models.Recipe{{ID: models.NewRecipeID(), Name: "r"}}}
+		client.recipesForAccount[accID] = &fakeRecipes{list: []*models.Recipe{{ID: models.NewRecipeID(), Name: "r", Servings: 1}}}
 
 		// simulate an in-progress sync
 		service.activeSyncsMu.Lock()
@@ -345,7 +345,7 @@ var _ = Describe("SyncService", func() {
 	})
 
 	It("rate limits repeated manual syncs", func() {
-		client.recipesForAccount[accID] = &fakeRecipes{list: []*models.Recipe{{ID: models.NewRecipeID(), Name: "r"}}}
+		client.recipesForAccount[accID] = &fakeRecipes{list: []*models.Recipe{{ID: models.NewRecipeID(), Name: "r", Servings: 1}}}
 
 		_, err := service.SyncWithCount(accID, srcID)
 		Expect(err).ToNot(HaveOccurred())

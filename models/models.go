@@ -262,9 +262,9 @@ func NewOIDCAccount(name, firstName, lastName, issuer, subject string, accountTy
 type SourceType string
 
 const (
-	// GoogleDriveSource is a Google Drive source (Phase 1)
+	// GoogleDriveSource is a Google Drive source
 	GoogleDriveSource SourceType = "google-drive"
-	// LocalSource is a local filesystem source (for testing, Phase 1)
+	// LocalSource is a local filesystem source (for testing)
 	LocalSource SourceType = "local"
 )
 
@@ -294,7 +294,7 @@ type AccountSource struct {
 	// SourceID is the ID of the source configuration
 	SourceID string `json:"sourceId" bson:"sourceId"`
 
-	// Type is the type of source (e.g., "google-drive", "local")
+	// Type is the type of source (e.g., "google-drive", "dropbox")
 	Type SourceType `json:"type" bson:"type"`
 
 	// Name is a user-friendly name for this source connection

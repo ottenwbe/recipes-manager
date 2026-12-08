@@ -7,10 +7,10 @@ This document describes the implementation plan for a new access control system 
 ## Current State
 
 Currently, the Recipes Manager application:
-- Allows unauthenticated users to read all recipes
-- Allows unauthenticated writes only in development mode with explicit configuration
+- Requires authentication for all recipe operations
+- Allows unauthenticated access only to OAuth login endpoints
 - Supports recipe ownership (each recipe belongs to an account)
-- Does NOT enforce authentication for reading recipes
+- Enforces authentication for all recipe access
 
 ## Target State
 
@@ -135,7 +135,6 @@ Currently, the Recipes Manager application:
    - Return `403 Forbidden` if user is not the owner
 
 4. **Database Queries**
-   - `List()`: No filtering (admin endpoint, if needed)
    - `ListByOwner(owner)`: All recipes by owner (regardless of visibility)
    - `ListPublic()`: All PUBLIC recipes (new method)
    - `ListAccessible(owner)`: Public recipes + user's private recipes (new method)
@@ -185,20 +184,19 @@ Currently, the Recipes Manager application:
 #### Phase 1: Authentication-Required Access
 
 **Backend (recipes-manager):**
-- [ ] Add `security.requireAuthenticationForRead` configuration
 - [ ] Modify middleware to remove `/api/v1/recipes` from exempt GET paths
-- [ ] Update API handlers to return 401/403 for unauthenticated access
+- [ ] Update API handlers to return 401 for unauthenticated access
 - [ ] Add tests for authentication enforcement
 
 **Frontend (recipes-manager-ui):**
 - [ ] Modify ProtectedRoute to protect all routes by default
 - [ ] Modify PublicRoute to only allow login/oauth-callback
 - [ ] Update App.tsx routing to wrap all routes in ProtectedRoute
-- [ ] Add error handling for 401/403 responses
+- [ ] Add error handling for 401 responses
 - [ ] Add redirect logic to login page
 
 **Testing:**
-- [ ] Test unauthenticated access returns 401/403
+- [ ] Test unauthenticated access returns 401
 - [ ] Test authenticated users can access all recipes
 - [ ] Test login redirect flow
 - [ ] Test session persistence
@@ -410,8 +408,7 @@ RECIPES_MANAGER_KEYCLOAK_EXTERNAL_ADDRESS=http://127.0.0.1:32173/auth/realms/rec
    - Alternative: Yes (consistent with other endpoints)
 
 2. Should there be an admin role that can see all recipes?
-   - Recommendation: Not in initial implementation
-   - Future: Can be added later
+   - Recommendation: No - not needed for current requirements
 
 3. Should we support "unlisted" recipes (not in lists but accessible via direct link)?
    - Recommendation: No (adds complexity)

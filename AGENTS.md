@@ -17,7 +17,14 @@ Module: `github.com/ottenwbe/recipes-manager` (Go 1.26). Application-internal pa
 - Logging via logrus, imported as `log "github.com/sirupsen/logrus"`.
 - Format and vet before committing: `make fmt` (gofmt -s) and `make vet` (`go vet ./...`). `make verify` runs all QA steps (mod verify, vet, test). Keep dependencies tidy with `go mod tidy`; add new deps via `go get`. API endpoints carry Swagger annotations; regenerate docs with `make api-docu` (`swag init`).
 
-**Note on build and quality commands**: Use the provided `make` commands (`make fmt`, `make vet`, `make verify`, `make test`, `make build`) for all build and quality checks. If these commands are not natively executable in your environment (e.g., due to missing dependencies like gcc for cgo), it is acceptable to run them in a container with the appropriate Go toolchain and dependencies installed.
+**Build and Quality Commands**: Use the provided `make` commands for all build and quality checks:
+- `make fmt` - Format code with gofmt
+- `make vet` - Run go vet
+- `make verify` - Run all QA steps (mod verify, vet, test)
+- `make test` - Run all tests with MongoDB container
+- `make build` - Build the application
+
+If these commands are not natively executable in your environment (e.g., due to missing dependencies like gcc for cgo), it is acceptable to run them in a container with the appropriate Go toolchain and dependencies installed.
 
 ## Testing — use Ginkgo
 

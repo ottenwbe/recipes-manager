@@ -228,6 +228,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			err = recipeDB.Insert(expectedResult)
 			Expect(err).To(BeNil())
@@ -244,6 +245,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the remove test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			err = recipeDB.Insert(testInput)
 			Expect(err).To(BeNil())
@@ -263,6 +265,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the remove test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			err = recipeDB.Insert(testInput)
 			Expect(err).To(BeNil())
@@ -282,6 +285,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
 			defer recipeDB.RemoveByName(expectedResult.Name)
@@ -291,6 +295,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "to find",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult2)
 			defer recipeDB.RemoveByName(expectedResult2.Name)
@@ -309,6 +314,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
 			defer recipeDB.RemoveByName(expectedResult.Name)
@@ -318,6 +324,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "none",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(unExpectedResult)
 			defer recipeDB.RemoveByName(unExpectedResult.Name)
@@ -335,6 +342,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
 			defer recipeDB.RemoveByName(expectedResult.Name)
@@ -352,6 +360,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
 			defer recipeDB.RemoveByName(expectedResult.Name)
@@ -369,6 +378,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
 			defer recipeDB.RemoveByName(expectedResult.Name)
@@ -385,6 +395,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
 			defer recipeDB.RemoveByName(expectedResult.Name)
@@ -402,6 +413,7 @@ var _ = Describe("recipes db", func() {
 				Ingredients: []models.Ingredients{},
 				Description: "describes the test recipe",
 				PictureLink: []string{},
+				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
 			defer recipeDB.RemoveByName(expectedResult.Name)
