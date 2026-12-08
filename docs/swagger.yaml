@@ -123,11 +123,9 @@ definitions:
     enum:
     - google-drive
     - local
-    - local
     type: string
     x-enum-varnames:
     - GoogleDriveSource
-    - LocalSource
     - LocalSource
   models.Visibility:
     enum:
@@ -173,6 +171,15 @@ definitions:
         type: integer
       status:
         type: string
+    type: object
+  sources.SourceConfigResponse:
+    properties:
+      driveEnabled:
+        type: boolean
+      supportedTypes:
+        items:
+          $ref: '#/definitions/models.SourceType'
+        type: array
     type: object
   sources.SyncResponse:
     properties:
@@ -662,6 +669,20 @@ paths:
               type: string
             type: object
       summary: Trigger sync
+      tags:
+      - Account Sources
+  /accounts/me/sources/config:
+    get:
+      description: Get source configuration, including whether Google Drive integration
+        is enabled
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sources.SourceConfigResponse'
+      summary: Get source configuration
       tags:
       - Account Sources
   /auth/keycloak/login:
