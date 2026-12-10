@@ -134,12 +134,21 @@ func (s *DefaultAccountSourceService) CreateAccountSource(accountID models.AccID
 	}
 
 	// For local sources, we need to initialize the client with the account
-	if sourceType == models.LocalSource && s.localClient != nil {
+	if sourceType == models.LocalSource {
+		if s.localClient == nil {
+			return nil, errors.New("local client not initialized. Please ensure local.enabled=true and the service is properly configured")
+		}
 		// Set a default directory for this account under the base local directory
 		// Each account gets its own subdirectory: <base-local-dir>/<account-uuid>/
 		baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
 		defaultDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
 		s.localClient.SetRootDirectory(accountID, defaultDir)
+		
+		log.WithFields(log.Fields{
+			"accountID": accountID,
+			"sourceID":  sourceID,
+			"directory": defaultDir,
+		}).Info("Local source created with directory")
 	}
 
 	return accountSource, nil

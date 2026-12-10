@@ -389,19 +389,28 @@ func (c *LocalClient) RefreshForAccount(accountID models.AccID) error {
 }
 
 // ExportRecipesForAccount exports recipes to the local file system
+// Each recipe is saved as a JSON file in the account's local directory
 func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToExport []*models.Recipe) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	rootDir, exists := c.accountRoots[accountID]
 	if !exists {
-		return 0, errors.New("local source not configured for this account")
+		log.WithField("accountID", accountID).Error("Local source not configured for this account")
+		return 0, fmt.Errorf("local source not configured for account %s", accountID)
 	}
 
 	// Ensure the directory exists
 	if err := os.MkdirAll(rootDir, 0750); err != nil {
+		log.WithError(err).WithField("directory", rootDir).Error("Failed to create local recipes directory")
 		return 0, fmt.Errorf("failed to create directory %s: %w", rootDir, err)
 	}
+
+	log.WithFields(log.Fields{
+		"accountID": accountID,
+		"directory": rootDir,
+		"count":     len(recipesToExport),
+	}).Debug("Starting local export")
 
 	exported := 0
 	for _, recipe := range recipesToExport {
@@ -414,9 +423,19 @@ func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToE
 
 		// Write to file
 		if err := os.WriteFile(filePath, jsonContent, 0600); err != nil {
-			log.WithError(err).Errorf("Failed to export recipe %s to %s", recipe.ID, filePath)
+			log.WithError(err).WithFields(log.Fields{
+				"recipeID":   recipe.ID,
+				"recipeName": recipe.Name,
+				"filePath":   filePath,
+			}).Error("Failed to export recipe")
 			continue
 		}
+
+		log.WithFields(log.Fields{
+			"recipeID":   recipe.ID,
+			"recipeName": recipe.Name,
+			"filePath":   filePath,
+		}).Debug("Exported recipe to local file")
 
 		// Export pictures if any
 		if len(recipe.PictureLink) > 0 {
@@ -427,13 +446,21 @@ func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToE
 				// For local source, we store the picture link as a simple text file
 				// In a real implementation, you'd download the image
 				if err := os.WriteFile(picFilePath, []byte(picLink), 0600); err != nil {
-					log.WithError(err).Errorf("Failed to export picture for recipe %s", recipe.ID)
+					log.WithError(err).WithFields(log.Fields{
+						"recipeID": recipe.ID,
+						"picture":  picLink,
+					}).Error("Failed to export picture")
 				}
 			}
 		}
 
 		exported++
 	}
+
+	log.WithFields(log.Fields{
+		"accountID": accountID,
+		"exported":  exported,
+	}).Info("Local export completed")
 
 	return exported, nil
 }

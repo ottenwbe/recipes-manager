@@ -467,7 +467,7 @@ func (a *AccountSourceAPI) importFromAccountSource(c *server.APICallContext) {
 
 // exportToAccountSource exports recipes to an account source
 // @Summary Export to account source
-// @Description Export recipes to an account source
+// @Description Export recipes to an account source (Drive, Local, etc.)
 // @Tags Account Sources
 // @Accept json
 // @Produce json
@@ -478,6 +478,7 @@ func (a *AccountSourceAPI) importFromAccountSource(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string "Unauthorized"
 // @Failure 403 {object} map[string]string "Forbidden"
 // @Failure 404 {object} map[string]string "Not found"
+// @Failure 501 {object} map[string]string "Not implemented"
 // @Router /accounts/me/sources/{sourceId}/recipes [post]
 func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 	// Get authenticated account from context
@@ -490,6 +491,36 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 	sourceID := c.Param("sourceId")
 	if sourceID == "" {
 		c.JSON(http.StatusBadRequest, server.H{"error": "source ID is required"})
+		return
+	}
+
+	// Verify the account has access to this source (IDOR protection)
+	accountSource, err := a.accountSourceService.GetAccountSource(acc.ID, sourceID)
+	if err != nil {
+		log.WithError(err).WithFields(log.Fields{
+			"accountID": acc.ID,
+			"sourceID":  sourceID,
+		}).Error("Failed to verify source ownership for export")
+		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to verify source ownership"})
+		return
+	}
+	if accountSource == nil {
+		log.WithFields(log.Fields{
+			"accountID": acc.ID,
+			"sourceID":  sourceID,
+		}).Warn("Export attempted for non-existent source")
+		c.JSON(http.StatusNotFound, server.H{"error": "source not found or does not belong to this account"})
+		return
+	}
+
+	// Verify the source type supports export
+	if accountSource.Type != models.GoogleDriveSource && accountSource.Type != models.LocalSource {
+		log.WithFields(log.Fields{
+			"accountID":   acc.ID,
+			"sourceID":    sourceID,
+			"sourceType": accountSource.Type,
+		}).Warn("Export attempted for unsupported source type")
+		c.JSON(http.StatusNotImplemented, server.H{"error": "export is not supported for source type: " + string(accountSource.Type)})
 		return
 	}
 
@@ -526,10 +557,22 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 			c.JSON(http.StatusNotImplemented, server.H{"error": "export is not supported by this source: " + err.Error()})
 			return
 		}
-		log.WithError(err).Error("Failed to export recipes")
-		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to export recipes"})
+		log.WithError(err).WithFields(log.Fields{
+			"accountID":   acc.ID,
+			"sourceID":    sourceID,
+			"sourceType": accountSource.Type,
+			"recipeCount": len(filteredRecipes),
+		}).Error("Failed to export recipes")
+		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to export recipes: " + err.Error()})
 		return
 	}
+
+	log.WithFields(log.Fields{
+		"accountID":   acc.ID,
+		"sourceID":    sourceID,
+		"sourceType": accountSource.Type,
+		"exported":    exported,
+	}).Info("Recipes exported successfully")
 
 	c.JSON(http.StatusOK, ExportResponse{
 		Exported: exported,
