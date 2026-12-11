@@ -478,7 +478,7 @@ const docTemplate = `{
         },
         "/accounts/me/sources/{sourceId}/recipes": {
             "post": {
-                "description": "Export recipes to an account source",
+                "description": "Export recipes to an account source (Drive, Local, etc.)",
                 "consumes": [
                     "application/json"
                 ],
@@ -549,6 +549,24 @@ const docTemplate = `{
                                 "type": "string"
                             }
                         }
+                    },
+                    "429": {
+                        "description": "Too Many Requests (see Retry-After header)",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "501": {
+                        "description": "Not implemented",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
                     }
                 }
             },
@@ -597,6 +615,15 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests (see Retry-After header)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -709,6 +736,15 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests (see Retry-After header)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {

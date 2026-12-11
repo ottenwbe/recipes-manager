@@ -353,6 +353,12 @@ var _ = Describe("SyncService", func() {
 		_, err = service.SyncWithCount(accID, srcID)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("rate limit"))
+		Expect(err.Error()).To(ContainSubstring("please wait"))
+
+		var rlErr *RateLimitError
+		Expect(errors.As(err, &rlErr)).To(BeTrue())
+		Expect(errors.Is(err, ErrRateLimited)).To(BeTrue())
+		Expect(rlErr.RetryAfter).To(BeNumerically(">", 0))
 	})
 
 	It("records failures separately from successes so a failed sync does not consume the hourly slot", func() {

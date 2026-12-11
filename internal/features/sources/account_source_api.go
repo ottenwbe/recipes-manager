@@ -5,7 +5,9 @@ package sources
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
@@ -352,6 +354,7 @@ func (a *AccountSourceAPI) disconnectAccountSource(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string "Unauthorized"
 // @Failure 403 {object} map[string]string "Forbidden"
 // @Failure 404 {object} map[string]string "Not found"
+// @Failure 429 {object} map[string]string "Too Many Requests (see Retry-After header)"
 // @Router /accounts/me/sources/{sourceId}/sync [post]
 func (a *AccountSourceAPI) triggerSync(c *server.APICallContext) {
 	// Get authenticated account from context
@@ -364,6 +367,14 @@ func (a *AccountSourceAPI) triggerSync(c *server.APICallContext) {
 	sourceID := c.Param("sourceId")
 	if sourceID == "" {
 		c.JSON(http.StatusBadRequest, server.H{"error": "source ID is required"})
+		return
+	}
+
+	// Reject early when the rate limiter blocks this source, so the user
+	// gets an immediate 429 (with Retry-After) instead of a 202 whose sync
+	// fails silently
+	if err := a.syncService.CheckRateLimit(acc.ID, sourceID); err != nil {
+		respondRateLimited(c, err, "")
 		return
 	}
 
@@ -438,6 +449,7 @@ func (a *AccountSourceAPI) getSyncStatus(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string "Unauthorized"
 // @Failure 403 {object} map[string]string "Forbidden"
 // @Failure 404 {object} map[string]string "Not found"
+// @Failure 429 {object} map[string]string "Too Many Requests (see Retry-After header)"
 // @Router /accounts/me/sources/{sourceId}/recipes [patch]
 func (a *AccountSourceAPI) importFromAccountSource(c *server.APICallContext) {
 	// Get authenticated account from context
@@ -469,6 +481,10 @@ func (a *AccountSourceAPI) importFromAccountSource(c *server.APICallContext) {
 	count, err := a.syncService.SyncWithCount(acc.ID, sourceID)
 	if err != nil {
 		log.WithError(err).Error("Failed to sync and import recipes")
+		if errors.Is(err, ErrRateLimited) {
+			respondRateLimited(c, err, "failed to import recipes: ")
+			return
+		}
 		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to import recipes: " + err.Error()})
 		return
 	}
@@ -500,6 +516,7 @@ func (a *AccountSourceAPI) importFromAccountSource(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string "Unauthorized"
 // @Failure 403 {object} map[string]string "Forbidden"
 // @Failure 404 {object} map[string]string "Not found"
+// @Failure 429 {object} map[string]string "Too Many Requests (see Retry-After header)"
 // @Failure 501 {object} map[string]string "Not implemented"
 // @Router /accounts/me/sources/{sourceId}/recipes [post]
 func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
@@ -852,6 +869,23 @@ type ExportResponse struct {
 type SourceConfigResponse struct {
 	DriveEnabled   bool                `json:"driveEnabled"`
 	SupportedTypes []models.SourceType `json:"supportedTypes"`
+}
+
+// respondRateLimited writes a 429 response for a rate-limit error, including
+// the Retry-After header (seconds until the next sync is allowed) when the
+// error carries a wait duration. The human-readable wait time is part of the
+// error message and therefore also surfaced by clients.
+func respondRateLimited(c *server.APICallContext, err error, messagePrefix string) {
+	var rlErr *RateLimitError
+	if errors.As(err, &rlErr) {
+		seconds := int64((rlErr.RetryAfter + time.Second - 1) / time.Second)
+		c.Header("Retry-After", strconv.FormatInt(seconds, 10))
+	}
+	message := err.Error()
+	if messagePrefix != "" {
+		message = messagePrefix + message
+	}
+	c.JSON(http.StatusTooManyRequests, server.H{"error": message})
 }
 
 // getAuthenticatedAccount retrieves the authenticated account from the context
