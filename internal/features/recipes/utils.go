@@ -5,6 +5,11 @@
 package recipes
 
 // UniqueSlice removes duplicates and ensures that a slice only comprises unique elements
+//
+// WARNING: this compacts the slice in place, i.e., the input slice is modified
+// (its elements are reordered/overwritten and the returned slice shares the
+// input's backing array). Callers that must keep the input intact should copy
+// it first. The order of first occurrence is preserved.
 func UniqueSlice(input []string) []string {
 	seen := make(map[string]struct{}, len(input))
 	last := 0

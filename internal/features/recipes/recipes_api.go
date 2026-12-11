@@ -156,14 +156,13 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 	}
 
 	// Check if user is authenticated and has access
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 
 	// Check visibility - user can only see public recipes or their own private recipes
-	if recipe.Visibility == models.VisibilityPrivate && (acc == nil || recipe.Owner != acc.ID) {
+	if recipe.Visibility == models.VisibilityPrivate && recipe.Owner != acc.ID {
 		c.JSON(http.StatusForbidden, server.H{"error": "resource not found"})
 		return
 	}
@@ -192,13 +191,8 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 // @Router /recipes-random [get]
 func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
-		return
-	}
-	if acc == nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 
@@ -244,14 +238,13 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 	}
 
 	// SECURITY: Check visibility/ownership before returning pictures
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 
 	// Check visibility - user can only see public recipes or their own private recipes
-	if recipe.Visibility == models.VisibilityPrivate && (acc == nil || recipe.Owner != acc.ID) {
+	if recipe.Visibility == models.VisibilityPrivate && recipe.Owner != acc.ID {
 		c.JSON(http.StatusForbidden, server.H{"error": "resource not found"})
 		return
 	}
@@ -275,13 +268,8 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 // @Router /recipes [get]
 func (rAPI *API) getRecipes(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
-		return
-	}
-	if acc == nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 
@@ -319,13 +307,8 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string
 // @Router /recipes/me [get]
 func (rAPI *API) getMyRecipes(c *server.APICallContext) {
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
-		return
-	}
-	if acc == nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 
@@ -348,13 +331,8 @@ func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 // @Router /recipes/{recipe} [get]
 func (rAPI *API) getRecipe(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
-		return
-	}
-	if acc == nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 
@@ -417,13 +395,8 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 	}
 
 	// 2. Verify ownership
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
-		return
-	}
-	if acc == nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 	if existing.Owner != acc.ID {
@@ -488,9 +461,8 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string
 // @Router /recipes [post]
 func (rAPI *API) postRecipes(c *server.APICallContext) {
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 
@@ -517,11 +489,9 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 	}
 
 	recipe.ID = models.NewRecipeID() // Assign a new ID, ignoring any client-provided ID
-	// Set owner if authenticated; otherwise leave as empty UUID for unauthenticated writes (dev mode)
-	if acc != nil {
-		recipe.Owner = acc.ID
-		recipe.OwnerName = acc.Name
-	}
+	// Owner is always the authenticated account (dev mode yields the nil-UUID placeholder)
+	recipe.Owner = acc.ID
+	recipe.OwnerName = acc.Name
 	// Set default visibility to public if not specified
 	if recipe.Visibility == "" {
 		recipe.Visibility = models.VisibilityPublic
@@ -553,13 +523,8 @@ func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 		return
 	}
 
-	acc, err := currentAccount(c)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
-		return
-	}
-	if acc == nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+	acc, ok := requireAccount(c)
+	if !ok {
 		return
 	}
 	if existing.Owner != acc.ID {
@@ -606,6 +571,27 @@ func currentAccount(c *server.APICallContext) (*models.Account, error) {
 		return nil, errors.New("authentication required")
 	}
 	return acc, nil
+}
+
+// requireAccount returns the authenticated account for this request. On
+// authentication failure it writes the 401 response itself and returns
+// false, so handlers can simply:
+//
+//	acc, ok := requireAccount(c)
+//	if !ok {
+//		return
+//	}
+//
+// It never returns a nil account together with true (currentAccount either
+// fails or returns the dev-mode placeholder), so acc is safe to use after
+// the ok check.
+func requireAccount(c *server.APICallContext) (*models.Account, bool) {
+	acc, err := currentAccount(c)
+	if err != nil || acc == nil {
+		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
+		return nil, false
+	}
+	return acc, true
 }
 
 func extractServings(query url.Values) int8 {
