@@ -22,24 +22,24 @@ import (
 
 // Security Constants
 const (
-	MaxFileSize          = 10 * 1024 * 1024 // 10MB
-	MaxRecipeNameLength  = 200
-	MaxRecipeDescLength  = 5000
-	MaxSearchQueryLength = 200
-	MaxIngredientLength  = 100
-	MaxPictureNameLength = 255
+	MaxFileSize             = 10 * 1024 * 1024 // 10MB
+	MaxRecipeNameLength     = 200
+	MaxRecipeDescLength     = 5000
+	MaxSearchQueryLength    = 200
+	MaxIngredientLength     = 100
+	MaxPictureNameLength    = 255
+	AllowedRedirectHostsCfg = "account.allowed_redirect_hosts"
 )
 
-// allowedRedirectHosts defines which hosts are allowed for redirects
-var allowedRedirectHosts = []string{
-	"localhost:3000",
-	"localhost:8080",
-	"recipes-manager.local",
-}
-
 // isSafeRedirect validates that a redirect URL is safe (no open redirect)
-// Only allows relative URLs or URLs to allowed hosts
-func isSafeRedirect(rawURL string) bool {
+// Only allows relative URLs or URLs to allowed hosts.
+//
+// This is the account API's host:port allowlist (account.allowed_redirect_hosts).
+// The sources OAuth flow uses a separate, full-URL allowlist in
+// internal/server/auth (ValidateReturnURL / oauth.returnURLAllowlist); the two
+// mechanisms serve different flows and differ in semantics (relative URLs are
+// allowed here, rejected there).
+func isSafeRedirect(rawURL string, allowedHosts []string) bool {
 	if rawURL == "" {
 		return true
 	}
@@ -47,7 +47,7 @@ func isSafeRedirect(rawURL string) bool {
 	// SECURITY: Reject protocol-relative URLs (e.g., //evil.example)
 	// These can be used for open redirects and must be explicitly rejected
 	if strings.HasPrefix(rawURL, "//") {
-		log.Warnf("Blocked protocol-relative redirect URL: %s", rawURL)
+		log.Warn("Blocked protocol-relative redirect URL")
 		return false
 	}
 
@@ -59,24 +59,24 @@ func isSafeRedirect(rawURL string) bool {
 	// Parse and validate absolute URL
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		log.WithError(err).Warnf("Invalid redirect URL format: %s", rawURL)
+		log.WithError(err).Warn("Invalid redirect URL format")
 		return false
 	}
 
 	// Check scheme
 	if parsed.Scheme != "http" && parsed.Scheme != "https" && parsed.Scheme != "" {
-		log.Warnf("Unsafe redirect URL scheme: %s", parsed.Scheme)
+		log.Warn("Unsafe redirect URL scheme")
 		return false
 	}
 
 	// Check host
 	if parsed.Host != "" {
-		for _, allowedHost := range allowedRedirectHosts {
+		for _, allowedHost := range allowedHosts {
 			if parsed.Host == allowedHost {
 				return true
 			}
 		}
-		log.Warnf("Unsafe redirect URL host: %s", parsed.Host)
+		log.Warn("Blocked redirect URL with unsafe host")
 		return false
 	}
 
@@ -98,22 +98,38 @@ type RecipeDeleter interface {
 
 // AuthKeyCloakAPI for authorization
 type AuthKeyCloakAPI struct {
-	handler        server.Handler
-	repo           AccountRepository
-	recipeDeleter  RecipeDeleter
-	provider       *oidc.Provider
-	keyCloakConfig *oauth2.Config
+	handler              server.Handler
+	repo                 AccountRepository
+	recipeDeleter        RecipeDeleter
+	cfg                  config.RecipeConfig
+	provider             *oidc.Provider
+	keyCloakConfig       *oauth2.Config
+	allowedRedirectHosts []string
 }
 
 // AddAuthAPIsToHandler constructs an API for recipes
-func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, recipeDeleter RecipeDeleter) {
+func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, recipeDeleter RecipeDeleter, cfg config.RecipeConfig) {
+	// Set module-specific defaults
+	cfg.SetDefault(AllowedRedirectHostsCfg, []string{
+		"localhost:3000",
+		"localhost:8080",
+		"recipes-manager.local",
+	})
 
-	keycloakEnabled := config.Config.GetBool(auth.KeycloakEnabledCfg)
+	keycloakEnabled := cfg.GetBool(auth.KeycloakEnabledCfg)
+
+	// Load allowed redirect hosts from config
+	allowedHosts := cfg.GetStringSlice(AllowedRedirectHostsCfg)
+	if len(allowedHosts) == 0 {
+		log.WithField("config_key", AllowedRedirectHostsCfg).Warn("No allowed redirect hosts configured - all absolute URL redirects will be rejected")
+	}
 
 	authKeyCloakApi := &AuthKeyCloakAPI{
-		handler:       handler,
-		repo:          repo,
-		recipeDeleter: recipeDeleter,
+		handler:              handler,
+		repo:                 repo,
+		recipeDeleter:        recipeDeleter,
+		cfg:                  cfg,
+		allowedRedirectHosts: allowedHosts,
 	}
 
 	if keycloakEnabled {
@@ -250,8 +266,8 @@ func (a *AuthKeyCloakAPI) handleOAUTHResponse(keyCloakConfig *oauth2.Config, pro
 			// Redirect back to the original URL or to home page
 			// SECURITY: Validate redirect URL to prevent open redirect
 			redirectUrl := currentState.URL
-			if redirectUrl == "" || !isSafeRedirect(redirectUrl) {
-				log.Warnf("Invalid or unsafe redirect URL in OAuth callback: %s", redirectUrl)
+			if redirectUrl == "" || !isSafeRedirect(redirectUrl, a.allowedRedirectHosts) {
+				log.Warn("Invalid or unsafe redirect URL in OAuth callback")
 				redirectUrl = "/"
 			}
 			c.Redirect(http.StatusFound, redirectUrl)
@@ -448,15 +464,15 @@ func (a *AuthKeyCloakAPI) getKeyCloakToken(keyCloakConfig *oauth2.Config, provid
 // @Produce json
 // @Success 200 {integer} number
 // @Router /auth/keycloak/login [get]
-func (*AuthKeyCloakAPI) getKeyCloakLogin(keyCloakConfig *oauth2.Config) func(c *server.APICallContext) {
+func (a *AuthKeyCloakAPI) getKeyCloakLogin(keyCloakConfig *oauth2.Config) func(c *server.APICallContext) {
 	return func(c *server.APICallContext) {
 
 		signup := c.Query("signup")
 		url := c.Query("returnTo")
 
 		// SECURITY: Validate redirect URL to prevent open redirect
-		if url != "" && !isSafeRedirect(url) {
-			log.Warnf("Blocked unsafe redirect URL in login: %s", url)
+		if url != "" && !isSafeRedirect(url, a.allowedRedirectHosts) {
+			log.Warn("Blocked unsafe redirect URL in login")
 			url = ""
 		}
 
@@ -486,13 +502,13 @@ func (*AuthKeyCloakAPI) getKeyCloakLogin(keyCloakConfig *oauth2.Config) func(c *
 // @Produce json
 // @Success 200 {integer} number
 // @Router /auth/keycloak/register [get]
-func (*AuthKeyCloakAPI) getKeyCloakRegister(keyCloakConfig *oauth2.Config) func(c *server.APICallContext) {
+func (a *AuthKeyCloakAPI) getKeyCloakRegister(keyCloakConfig *oauth2.Config) func(c *server.APICallContext) {
 	return func(c *server.APICallContext) {
 		url := c.Query("returnTo")
 
 		// SECURITY: Validate redirect URL to prevent open redirect
-		if url != "" && !isSafeRedirect(url) {
-			log.Warnf("Blocked unsafe redirect URL in register: %s", url)
+		if url != "" && !isSafeRedirect(url, a.allowedRedirectHosts) {
+			log.Warn("Blocked unsafe redirect URL in register")
 			url = ""
 		}
 

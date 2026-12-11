@@ -13,13 +13,8 @@ import (
 
 const (
 	// SecurityRequireAuthForReadCfg is the config key for requiring authentication for read operations
-	SecurityRequireAuthForReadCfg = "security.requireAuthenticationForRead"
+	SecurityRequireAuthForReadCfg = "account.security_require_auth_for_read"
 )
-
-func init() {
-	// Default: require authentication for read operations (Phase 1)
-	config.Config.SetDefault(SecurityRequireAuthForReadCfg, true)
-}
 
 // exemptPathPrefixes are the path prefixes that do not require authentication
 // for any HTTP method, e.g., "/api/v1/auth" for login endpoints or
@@ -29,13 +24,19 @@ var exemptPathPrefixes = []string{
 	"/version", "/health",
 }
 
+// AuthMiddleware holds the configuration for authentication middleware
+type AuthMiddleware struct {
+	cfg         config.RecipeConfig
+	accountRepo AccountRepository
+}
+
 // exemptGETPathPrefixes are path prefixes that allow unauthenticated read-only
 // (GET) access, e.g., viewing recipes. Writes on the same paths still require
 // authentication.
 // For Phase 1, this is controlled by SecurityRequireAuthForReadCfg configuration.
 // When requireAuthenticationForRead is true, /api/v1/recipes is NOT in this list.
-func getExemptGETPathPrefixes() []string {
-	requireAuthForRead := config.Config.GetBool(SecurityRequireAuthForReadCfg)
+func (m *AuthMiddleware) getExemptGETPathPrefixes() []string {
+	requireAuthForRead := m.cfg.GetBool(SecurityRequireAuthForReadCfg)
 	if requireAuthForRead {
 		// Phase 1: Require authentication for all recipe read operations
 		return []string{}
@@ -50,21 +51,35 @@ func getExemptGETPathPrefixes() []string {
 // disabled in the configuration, the middleware allows the request through.
 //
 // The accountRepo parameter is used to look up accounts after successful authentication.
-func NewAuthMiddleware(accountRepo AccountRepository) gin.HandlerFunc {
-	return newAuthMiddleware(OnAuthenticatedCallback(accountRepo))
+func NewAuthMiddleware(cfg config.RecipeConfig, accountRepo AccountRepository) gin.HandlerFunc {
+	// Set module-specific defaults
+	cfg.SetDefault(SecurityRequireAuthForReadCfg, true)
+
+	middleware := &AuthMiddleware{
+		cfg:         cfg,
+		accountRepo: accountRepo,
+	}
+	return middleware.newAuthMiddleware(OnAuthenticatedCallback(accountRepo))
 }
 
 // NewAuthMiddlewareWithType creates a middleware that also validates account type.
 // This is useful when you need to restrict access to users with a specific account type.
-func NewAuthMiddlewareWithType(accountRepo AccountRepository, accountType models.Type) gin.HandlerFunc {
-	return newAuthMiddleware(OnAuthenticatedWithTypeCallback(accountRepo, accountType))
+func NewAuthMiddlewareWithType(cfg config.RecipeConfig, accountRepo AccountRepository, accountType models.Type) gin.HandlerFunc {
+	// Set module-specific defaults
+	cfg.SetDefault(SecurityRequireAuthForReadCfg, true)
+
+	middleware := &AuthMiddleware{
+		cfg:         cfg,
+		accountRepo: accountRepo,
+	}
+	return middleware.newAuthMiddlewareWithType(accountRepo, accountType)
 }
 
 // newAuthMiddleware builds the keycloak authentication middleware around the
 // given onAuthenticated callback. If keycloak authentication is disabled in
 // the configuration, the middleware allows the request through.
-func newAuthMiddleware(onAuthenticated func(c *gin.Context, claims map[string]interface{}) error) gin.HandlerFunc {
-	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
+func (m *AuthMiddleware) newAuthMiddleware(onAuthenticated func(c *gin.Context, claims map[string]interface{}) error) gin.HandlerFunc {
+	if !m.cfg.GetBool(auth.KeycloakEnabledCfg) {
 		return func(c *server.APICallContext) {
 			c.Next()
 		}
@@ -75,7 +90,7 @@ func newAuthMiddleware(onAuthenticated func(c *gin.Context, claims map[string]in
 	}
 	onAuthenticatedWithIssuer := func(c *gin.Context, claims map[string]interface{}) error {
 		if issuer, ok := claims["iss"].(string); !ok || issuer == "" {
-			claims["iss"] = config.Config.GetString(auth.KeycloakAddressCfg)
+			claims["iss"] = m.cfg.GetString(auth.KeycloakAddressCfg)
 		}
 		return onAuthenticated(c, claims)
 	}
@@ -83,7 +98,12 @@ func newAuthMiddleware(onAuthenticated func(c *gin.Context, claims map[string]in
 		provider,
 		keyCloakConfig,
 		exemptPathPrefixes,
-		getExemptGETPathPrefixes(),
+		m.getExemptGETPathPrefixes(),
 		onAuthenticatedWithIssuer,
 	)
+}
+
+// newAuthMiddlewareWithType builds the keycloak authentication middleware with type validation
+func (m *AuthMiddleware) newAuthMiddlewareWithType(accountRepo AccountRepository, accountType models.Type) gin.HandlerFunc {
+	return m.newAuthMiddleware(OnAuthenticatedWithTypeCallback(accountRepo, accountType))
 }

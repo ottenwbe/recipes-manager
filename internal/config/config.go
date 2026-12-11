@@ -16,6 +16,7 @@ type RecipeConfig interface {
 	GetInt64(key string) int64
 	GetString(key string) string
 	GetBool(key string) bool
+	GetStringSlice(key string) []string
 	SetDefault(key string, val interface{})
 	BindEnv(key string)
 	Debug()
@@ -59,6 +60,11 @@ func (c *viperConfig) GetString(key string) string {
 // GetInt64 returns an integer for the given key
 func (c *viperConfig) GetInt64(key string) int64 {
 	return c.v.GetInt64(key)
+}
+
+// GetStringSlice returns a string slice for the given key
+func (c *viperConfig) GetStringSlice(key string) []string {
+	return c.v.GetStringSlice(key)
 }
 
 // SetDefault sets the default value for a key

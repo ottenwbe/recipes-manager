@@ -25,7 +25,7 @@ var _ = Describe("Account DB", func() {
 	BeforeEach(func() {
 		addr := config.Config.GetString(db.RecipeDBHostCfg)
 		database, err = db.NewDatabaseClient(addr)
-		mongoDatabase = account.NewMongoAccountRepository(database)
+		mongoDatabase = account.NewMongoAccountRepository(database, config.Config)
 	})
 
 	AfterEach(func() {
