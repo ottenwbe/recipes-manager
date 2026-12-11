@@ -2,7 +2,7 @@ module github.com/ottenwbe/recipes-manager
 
 go 1.26.10
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
