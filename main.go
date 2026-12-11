@@ -125,7 +125,7 @@ func closeServer(server *server.Server) {
 // the feature api registrations, from the configured dependencies
 func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository sources.Sources) (server.Handler, error) {
 	// Create account repository
-	accountRepo := account.NewMongoAccountRepository(database)
+	accountRepo := account.NewMongoAccountRepository(database, config.Config)
 
 	// Create account source repository
 	accountSourceRepo := sources.NewMongoAccountSourceRepository(database)
@@ -155,14 +155,14 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 	syncService := sources.NewSyncService(accountSourceRepo, srcRepository, recipesDB)
 
 	corsOrigin := config.Config.GetString(server.CorsOriginCfg)
-	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(accountRepo))
+	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(config.Config, accountRepo))
 
 	if err := recipes.AddRecipesAPIToHandler(handler, recipesDB, accountRepo); err != nil {
 		return nil, err
 	}
 	sources.AddAccountSourcesAPIToHandler(handler, accountSourceService, syncService, recipesDB)
 	server.AddServerAPIToHandler(handler, func() error { return recipesDB.Ping() })
-	account.AddAuthAPIsToHandler(handler, accountRepo, recipesDB)
+	account.AddAuthAPIsToHandler(handler, accountRepo, recipesDB, config.Config)
 
 	return handler, nil
 }

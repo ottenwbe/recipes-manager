@@ -67,3 +67,6 @@ logs/
 *.db
 *.sqlite
 
+# Review notes (not part of the codebase)
+review.md
+

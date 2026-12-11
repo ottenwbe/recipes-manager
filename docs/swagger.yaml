@@ -544,13 +544,19 @@ paths:
             additionalProperties:
               type: string
             type: object
+        "429":
+          description: Too Many Requests (see Retry-After header)
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Import from account source
       tags:
       - Account Sources
     post:
       consumes:
       - application/json
-      description: Export recipes to an account source
+      description: Export recipes to an account source (Drive, Local, etc.)
       parameters:
       - description: Source ID
         in: path
@@ -590,6 +596,18 @@ paths:
             type: object
         "404":
           description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "429":
+          description: Too Many Requests (see Retry-After header)
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "501":
+          description: Not implemented
           schema:
             additionalProperties:
               type: string
@@ -664,6 +682,12 @@ paths:
             type: object
         "404":
           description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "429":
+          description: Too Many Requests (see Retry-After header)
           schema:
             additionalProperties:
               type: string

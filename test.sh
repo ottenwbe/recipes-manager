@@ -15,7 +15,7 @@ trap cleanup EXIT
 echo "Prepare tests..."
 
 # run a mongo-db
-docker run -d --name=$DB_CONTAINER_NAME -p 27018:27017 mongo:7
+docker run -d --name=$DB_CONTAINER_NAME -p 27018:27017 mongo:8
 
 echo "Waiting for MongoDB to be ready..."
 until docker exec $DB_CONTAINER_NAME mongosh --port 27017 --eval "db.adminCommand('ping')" >/dev/null 2>&1; do

@@ -4,20 +4,29 @@ package sources
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 )
+
+// ErrRateLimited is returned (wrapped, with the wait hint) when a sync is
+// rejected by the rate limiter. API handlers map it to HTTP 429.
+var ErrRateLimited = errors.New("sync rate limit exceeded")
 
 // SyncAccountSource is the sync operation used by the account source API
 // (kept as an interface so it can be mocked in tests).
 type SyncAccountSource interface {
 	SyncAccountSource(accountID models.AccID, sourceID string) error
 	SyncWithCount(accountID models.AccID, sourceID string) (int, error)
+	// CheckRateLimit reports whether a sync for the account-source pair is
+	// currently allowed by the rate limiter; it records nothing.
+	CheckRateLimit(accountID models.AccID, sourceID string) error
 }
 
 // SyncService manages synchronization of account sources
@@ -34,38 +43,97 @@ type SyncService struct {
 	syncRateLimiter *rateLimiter
 }
 
-// rateLimiter is a simple rate limiter for sync operations
+// RateLimitError signals that a sync was rejected by the rate limiter.
+// RetryAfter is the remaining wait time until the next sync is allowed; API
+// handlers expose it via the Retry-After header and the error message.
+type RateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("sync rate limit exceeded - please wait %s before syncing again", e.RetryAfter.Round(time.Second))
+}
+
+// Unwrap allows errors.Is(err, ErrRateLimited) to match.
+func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
+
+// rateLimiter is a simple rate limiter for sync operations: successful syncs
+// are limited to one per interval per key. Failed attempts do not consume the
+// full interval — they only trigger a short backoff, so a transient failure
+// does not block syncing for an hour.
 type rateLimiter struct {
-	mu       sync.Mutex
-	lastSync map[string]time.Time
-	interval time.Duration
+	mu             sync.Mutex
+	lastSuccess    map[string]time.Time
+	lastFailure    map[string]time.Time
+	interval       time.Duration
+	failureBackoff time.Duration
 }
 
 // newRateLimiter creates a new rate limiter
-func newRateLimiter(interval time.Duration) *rateLimiter {
+func newRateLimiter(interval, failureBackoff time.Duration) *rateLimiter {
 	return &rateLimiter{
-		lastSync: make(map[string]time.Time),
-		interval: interval,
+		lastSuccess:    make(map[string]time.Time),
+		lastFailure:    make(map[string]time.Time),
+		interval:       interval,
+		failureBackoff: failureBackoff,
 	}
+}
+
+// check reports whether a sync is allowed for the given key and, if not, how
+// long the caller must wait before the next sync is allowed.
+func (rl *rateLimiter) check(key string) (bool, time.Duration) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+
+	var wait time.Duration
+	if last, ok := rl.lastSuccess[key]; ok {
+		if d := rl.interval - time.Since(last); d > wait {
+			wait = d
+		}
+	}
+	if last, ok := rl.lastFailure[key]; ok {
+		if d := rl.failureBackoff - time.Since(last); d > wait {
+			wait = d
+		}
+	}
+	if wait < 0 {
+		wait = 0
+	}
+	return wait == 0, wait
 }
 
 // allow checks if a sync is allowed for the given key
 func (rl *rateLimiter) allow(key string) bool {
+	allowed, _ := rl.check(key)
+	return allowed
+}
+
+// recordSuccess marks a successful sync for the key
+func (rl *rateLimiter) recordSuccess(key string) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	rl.lastSuccess[key] = time.Now()
+	delete(rl.lastFailure, key)
+}
 
-	last, ok := rl.lastSync[key]
-	if !ok {
-		rl.lastSync[key] = time.Now()
-		return true
-	}
+// recordFailure marks a failed sync attempt for the key
+func (rl *rateLimiter) recordFailure(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	rl.lastFailure[key] = time.Now()
+}
 
-	if time.Since(last) >= rl.interval {
-		rl.lastSync[key] = time.Now()
-		return true
-	}
+// SyncRateLimitIntervalCfg is the config key for the rate limit on successful
+// manual syncs per account-source (duration with unit, e.g. "1h", "30m").
+const SyncRateLimitIntervalCfg = "sources.sync.rateLimitInterval"
 
-	return false
+// SyncRateLimitFailureBackoffCfg is the config key for the backoff applied
+// after a failed sync attempt (duration with unit, e.g. "1m").
+const SyncRateLimitFailureBackoffCfg = "sources.sync.rateLimitFailureBackoff"
+
+func init() {
+	config.Config.SetDefault(SyncRateLimitIntervalCfg, "1h")
+	config.Config.SetDefault(SyncRateLimitFailureBackoffCfg, "1m")
 }
 
 // NewSyncService creates a new SyncService
@@ -74,12 +142,22 @@ func NewSyncService(
 	sourceService Sources,
 	recipeService recipes.RecipeDB,
 ) *SyncService {
+	interval := config.Config.GetDuration(SyncRateLimitIntervalCfg)
+	if interval <= 0 {
+		log.WithField("key", SyncRateLimitIntervalCfg).Warnf("Invalid sync rate limit interval %q; using default 1h", interval)
+		interval = time.Hour
+	}
+	failureBackoff := config.Config.GetDuration(SyncRateLimitFailureBackoffCfg)
+	if failureBackoff <= 0 {
+		log.WithField("key", SyncRateLimitFailureBackoffCfg).Warnf("Invalid sync rate limit failure backoff %q; using default 1m", failureBackoff)
+		failureBackoff = time.Minute
+	}
 	return &SyncService{
 		accountSourceRepo: accountSourceRepo,
 		sourceService:     sourceService,
 		recipeService:     recipeService,
 		activeSyncs:       make(map[string]bool),
-		syncRateLimiter:   newRateLimiter(1 * time.Hour), // Max 1 sync per hour per account-source
+		syncRateLimiter:   newRateLimiter(interval, failureBackoff),
 	}
 }
 
@@ -89,6 +167,18 @@ func (s *SyncService) SyncAccountSource(accountID models.AccID, sourceID string)
 	return err
 }
 
+// CheckRateLimit reports whether a sync for the account-source pair is currently
+// allowed by the rate limiter. It records nothing, so handlers can safely use it
+// as a pre-check (e.g., to reject early with HTTP 429 instead of accepting a
+// request whose sync will fail).
+func (s *SyncService) CheckRateLimit(accountID models.AccID, sourceID string) error {
+	key := uuid.UUID(accountID).String() + "-" + sourceID
+	if allowed, wait := s.syncRateLimiter.check(key); !allowed {
+		return &RateLimitError{RetryAfter: wait}
+	}
+	return nil
+}
+
 // SyncWithCount syncs recipes from an account's source and returns the number
 // of recipes that were inserted or updated locally
 func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (int, error) {
@@ -96,8 +186,8 @@ func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (in
 	key := uuid.UUID(accountID).String() + "-" + sourceID
 
 	// Check rate limit
-	if !s.syncRateLimiter.allow(key) {
-		return 0, errors.New("sync rate limit exceeded - please wait before syncing again")
+	if allowed, wait := s.syncRateLimiter.check(key); !allowed {
+		return 0, &RateLimitError{RetryAfter: wait}
 	}
 
 	// Check for active sync to prevent overlapping
@@ -135,11 +225,13 @@ func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (in
 	// Perform the sync
 	count, err := s.syncFromSource(accountID, sourceID, accountSource)
 	if err != nil {
+		s.syncRateLimiter.recordFailure(key)
 		// Update status to error
 		_ = s.updateSyncStatus(accountID, sourceID, models.SyncStatusError)
 		return 0, err
 	}
 
+	s.syncRateLimiter.recordSuccess(key)
 	// Update status to synced
 	return count, s.updateSyncStatus(accountID, sourceID, models.SyncStatusSynced)
 }

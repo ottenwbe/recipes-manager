@@ -29,7 +29,7 @@ podman network create "$NETWORK_NAME" > /dev/null 2>&1 || true
 podman run -d \
     --name "$DB_CONTAINER_NAME" \
     --network "$NETWORK_NAME" \
-    mongo:7 > /dev/null
+    mongo:8 > /dev/null
 
 echo "3. Waiting for MongoDB to be ready..."
 until podman exec "$DB_CONTAINER_NAME" mongosh --port 27017 --eval "db.adminCommand('ping')" >/dev/null 2>&1; do
