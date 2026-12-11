@@ -1,6 +1,6 @@
 module github.com/ottenwbe/recipes-manager
 
-go 1.26.10
+go 1.26.12
 
 toolchain go1.27.5
 
