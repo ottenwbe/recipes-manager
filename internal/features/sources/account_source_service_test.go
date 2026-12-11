@@ -3,7 +3,11 @@
 package sources
 
 import (
+	"os"
+	"path/filepath"
+
 	"github.com/google/uuid"
+	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/models"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -187,6 +191,109 @@ var _ = Describe("AccountSourceService", func() {
 
 			_, err = service.GetSyncStatus(accID, "does-not-exist")
 			Expect(err).To(HaveOccurred())
+		})
+	})
+
+	Describe("Local sources", func() {
+		var (
+			localClient *LocalClient
+			localSvc    *DefaultAccountSourceService
+			baseDir     string
+		)
+
+		BeforeEach(func() {
+			baseDir = GinkgoT().TempDir()
+			config.Config.SetDefault(LocalDefaultDirectoryCfg, baseDir)
+			localClient = NewLocalClient()
+			localSvc = NewAccountSourceService(repo, nil, localClient, NewSources())
+		})
+
+		AfterEach(func() {
+			// restore the production default so other specs are unaffected
+			config.Config.SetDefault(LocalDefaultDirectoryCfg, "data/local")
+		})
+
+		accountBase := func() string {
+			return filepath.Join(baseDir, uuid.UUID(accID).String())
+		}
+
+		It("CreateAccountSource registers the account base directory without double-joining", func() {
+			_, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+			Expect(err).ToNot(HaveOccurred())
+
+			root, err := localClient.GetRootDirectory(accID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(root).To(Equal(accountBase()))
+		})
+
+		It("CompleteOAuthFlow stores a relative directory and resolves it under the account base", func() {
+			as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(localSvc.CompleteOAuthFlow(accID, as.SourceID, "/my-recipes")).To(Succeed())
+
+			fetched, err := localSvc.GetAccountSource(accID, as.SourceID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(fetched.Config["directory"]).To(Equal("my-recipes"))
+
+			root, err := localClient.GetRootDirectory(accID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(root).To(Equal(filepath.Join(accountBase(), "my-recipes")))
+		})
+
+		It("ExportRecipes re-derives the root from the persisted config after a restart", func() {
+			as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(localSvc.CompleteOAuthFlow(accID, as.SourceID, "my-recipes")).To(Succeed())
+
+			// simulate a restart: fresh in-memory clients, same persistence
+			freshClient := NewLocalClient()
+			freshSvc := NewAccountSourceService(repo, nil, freshClient, NewSources())
+
+			n, err := freshSvc.ExportRecipes(accID, as.SourceID, []*models.Recipe{{Name: "Pancakes"}})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(n).To(Equal(1))
+
+			// exported into the persisted custom directory
+			_, err = os.Stat(filepath.Join(accountBase(), "my-recipes", "Pancakes.json"))
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("ExportRecipes accepts a legacy absolute directory stored by an earlier version", func() {
+			as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+			Expect(err).ToNot(HaveOccurred())
+
+			legacy := filepath.Join(accountBase(), "legacy")
+			fetched, err := localSvc.GetAccountSource(accID, as.SourceID)
+			Expect(err).ToNot(HaveOccurred())
+			fetched.Config["directory"] = legacy
+			Expect(repo.UpdateAccountSource(fetched)).To(Succeed())
+
+			freshClient := NewLocalClient()
+			freshSvc := NewAccountSourceService(repo, nil, freshClient, NewSources())
+
+			n, err := freshSvc.ExportRecipes(accID, as.SourceID, nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(n).To(Equal(0))
+
+			root, err := freshClient.GetRootDirectory(accID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(root).To(Equal(legacy))
+		})
+
+		It("TriggerSync re-registers the local client with the persisted directory after a restart", func() {
+			as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(localSvc.CompleteOAuthFlow(accID, as.SourceID, "my-recipes")).To(Succeed())
+
+			freshClient := NewLocalClient()
+			freshSvc := NewAccountSourceService(repo, nil, freshClient, NewSources())
+
+			Expect(freshSvc.TriggerSync(accID, as.SourceID)).To(Succeed())
+
+			status, err := freshSvc.GetSyncStatus(accID, as.SourceID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(status).To(Equal(models.SyncStatusSynced))
 		})
 	})
 })

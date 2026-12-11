@@ -117,6 +117,8 @@ security:
 | `account.allowed_redirect_hosts` | []string | dev hosts | No | Allowed host:port values for OAuth redirect URLs (open-redirect protection) |
 | `log.level` | string | `info` | No | Logging level: debug, info, warning, error |
 | `source.redirect` | string | `http://localhost:8080/#!/src` | No | OAuth redirect URL after source authentication |
+| `sources.sync.rateLimitInterval` | duration | `1h` | No | Rate limit for successful manual syncs per account-source (duration with unit, e.g. `30m`, `1h`) |
+| `sources.sync.rateLimitFailureBackoff` | duration | `1m` | No | Backoff after failed sync attempts per account-source (duration with unit) |
 | `drive.enabled` | boolean | `false` | No | Enable Google Drive recipe import |
 | `drive.tokenEncryptionKey` | string | - | Conditional* | High-entropy secret used to encrypt per-account OAuth tokens at rest; required when Drive is enabled |
 | `drive.connection.secret.file` | string | - | Conditional* | Path to Google Drive credentials JSON file |

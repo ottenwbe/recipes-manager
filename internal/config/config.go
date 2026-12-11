@@ -6,6 +6,7 @@ package config
 
 import (
 	"strings"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
@@ -17,6 +18,7 @@ type RecipeConfig interface {
 	GetString(key string) string
 	GetBool(key string) bool
 	GetStringSlice(key string) []string
+	GetDuration(key string) time.Duration
 	SetDefault(key string, val interface{})
 	BindEnv(key string)
 	Debug()
@@ -65,6 +67,12 @@ func (c *viperConfig) GetInt64(key string) int64 {
 // GetStringSlice returns a string slice for the given key
 func (c *viperConfig) GetStringSlice(key string) []string {
 	return c.v.GetStringSlice(key)
+}
+
+// GetDuration returns a duration for the given key (duration strings with
+// units, e.g. "1h", "30m", "90s", are parsed via time.ParseDuration)
+func (c *viperConfig) GetDuration(key string) time.Duration {
+	return c.v.GetDuration(key)
 }
 
 // SetDefault sets the default value for a key

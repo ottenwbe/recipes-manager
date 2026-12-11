@@ -550,6 +550,15 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "429": {
+                        "description": "Too Many Requests (see Retry-After header)",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
                     "501": {
                         "description": "Not implemented",
                         "schema": {
@@ -606,6 +615,15 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests (see Retry-After header)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -718,6 +736,15 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests (see Retry-After header)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {

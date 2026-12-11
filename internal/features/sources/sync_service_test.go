@@ -313,5 +313,29 @@ var _ = Describe("SyncService", func() {
 		_, err = service.SyncWithCount(accID, srcID)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("rate limit"))
+		Expect(err.Error()).To(ContainSubstring("please wait"))
+
+		var rlErr *RateLimitError
+		Expect(errors.As(err, &rlErr)).To(BeTrue())
+		Expect(errors.Is(err, ErrRateLimited)).To(BeTrue())
+		Expect(rlErr.RetryAfter).To(BeNumerically(">", 0))
+	})
+
+	It("records failures separately from successes so a failed sync does not consume the hourly slot", func() {
+		// no recipes for the account -> the sync fails
+		delete(client.recipesForAccount, accID)
+
+		_, err := service.SyncWithCount(accID, srcID)
+		Expect(err).To(HaveOccurred())
+
+		key := uuid.UUID(accID).String() + "-" + srcID
+		service.syncRateLimiter.mu.Lock()
+		_, hasFailure := service.syncRateLimiter.lastFailure[key]
+		_, hasSuccess := service.syncRateLimiter.lastSuccess[key]
+		service.syncRateLimiter.mu.Unlock()
+
+		// A failure must only trigger the short backoff, not the hourly cooldown
+		Expect(hasFailure).To(BeTrue())
+		Expect(hasSuccess).To(BeFalse())
 	})
 })

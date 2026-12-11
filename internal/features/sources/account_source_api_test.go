@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -177,6 +178,58 @@ func doRequest(handler http.Handler, method, path string, body []byte) *httptest
 	return rec
 }
 
+var _ = Describe("Account Source API rate limiting", func() {
+	var (
+		mockService     *MockAccountSourceService
+		mockSyncService *MockSyncService
+		acc             *models.Account
+		newAPIHandler   func(middleware ...gin.HandlerFunc) http.Handler
+	)
+
+	BeforeEach(func() {
+		mockService = NewMockAccountSourceService()
+		mockSyncService = NewMockSyncService()
+		acc = &models.Account{ID: models.AccID(uuid.New())}
+
+		newAPIHandler = func(middleware ...gin.HandlerFunc) http.Handler {
+			handler := server.NewHandler("*", middleware...)
+			api := &AccountSourceAPI{
+				accountSourceService: mockService,
+				syncService:          mockSyncService,
+			}
+			api.PrepareAPI(handler)
+			return handler
+		}
+	})
+
+	It("POST /sync returns 429 with Retry-After when the rate limiter blocks", func() {
+		// The ownership guard must pass for the request to reach the handler
+		mockService.GetAccountSourceFunc = func(accountID models.AccID, sourceID string) (*models.AccountSource, error) {
+			return &models.AccountSource{SourceID: sourceID, AccountID: accountID}, nil
+		}
+		mockSyncService.CheckRateLimitFunc = func(accountID models.AccID, sourceID string) error {
+			return &RateLimitError{RetryAfter: 90 * time.Second}
+		}
+
+		rec := doRequest(newAPIHandler(withAccount(acc)), http.MethodPost, "/api/v1/accounts/me/sources/"+uuid.New().String()+"/sync", nil)
+		Expect(rec.Code).To(Equal(http.StatusTooManyRequests))
+		Expect(rec.Header().Get("Retry-After")).To(Equal("90"))
+	})
+
+	It("PATCH /recipes returns 429 with Retry-After when the sync is rate limited", func() {
+		mockService.GetAccountSourceFunc = func(accountID models.AccID, sourceID string) (*models.AccountSource, error) {
+			return &models.AccountSource{SourceID: sourceID, AccountID: accountID}, nil
+		}
+		mockSyncService.SyncWithCountFunc = func(accountID models.AccID, sourceID string) (int, error) {
+			return 0, &RateLimitError{RetryAfter: 30 * time.Second}
+		}
+
+		rec := doRequest(newAPIHandler(withAccount(acc)), http.MethodPatch, "/api/v1/accounts/me/sources/"+uuid.New().String()+"/recipes", []byte("{}"))
+		Expect(rec.Code).To(Equal(http.StatusTooManyRequests))
+		Expect(rec.Header().Get("Retry-After")).To(Equal("30"))
+	})
+})
+
 // Mock types for testing
 type MockAccountSourceService struct {
 	GetAccountSourcesFunc       func(accountID models.AccID) ([]*models.AccountSource, error)
@@ -188,6 +241,7 @@ type MockAccountSourceService struct {
 	CompleteOAuthFlowFunc       func(accountID models.AccID, sourceID string, code string) error
 	GetSyncStatusFunc           func(accountID models.AccID, sourceID string) (models.SourceSyncStatus, error)
 	TriggerSyncFunc             func(accountID models.AccID, sourceID string) error
+	EnsureSourceClientFunc      func(accountID models.AccID, sourceID string) error
 	ExportRecipesFunc           func(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error)
 	DeleteAllAccountSourcesFunc func(accountID models.AccID) error
 }
@@ -219,6 +273,9 @@ func NewMockAccountSourceService() *MockAccountSourceService {
 			return models.SyncStatusUnknown, nil
 		},
 		TriggerSyncFunc: func(accountID models.AccID, sourceID string) error {
+			return nil
+		},
+		EnsureSourceClientFunc: func(accountID models.AccID, sourceID string) error {
 			return nil
 		},
 		ExportRecipesFunc: func(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error) {
@@ -266,6 +323,10 @@ func (m *MockAccountSourceService) TriggerSync(accountID models.AccID, sourceID 
 	return m.TriggerSyncFunc(accountID, sourceID)
 }
 
+func (m *MockAccountSourceService) EnsureSourceClient(accountID models.AccID, sourceID string) error {
+	return m.EnsureSourceClientFunc(accountID, sourceID)
+}
+
 func (m *MockAccountSourceService) ExportRecipes(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error) {
 	return m.ExportRecipesFunc(accountID, sourceID, recipes)
 }
@@ -277,6 +338,7 @@ func (m *MockAccountSourceService) DeleteAllAccountSources(accountID models.AccI
 type MockSyncService struct {
 	SyncAccountSourceFunc func(accountID models.AccID, sourceID string) error
 	SyncWithCountFunc     func(accountID models.AccID, sourceID string) (int, error)
+	CheckRateLimitFunc    func(accountID models.AccID, sourceID string) error
 }
 
 func NewMockSyncService() *MockSyncService {
@@ -287,6 +349,9 @@ func NewMockSyncService() *MockSyncService {
 		SyncWithCountFunc: func(accountID models.AccID, sourceID string) (int, error) {
 			return 0, nil
 		},
+		CheckRateLimitFunc: func(accountID models.AccID, sourceID string) error {
+			return nil
+		},
 	}
 }
 
@@ -296,6 +361,10 @@ func (m *MockSyncService) SyncAccountSource(accountID models.AccID, sourceID str
 
 func (m *MockSyncService) SyncWithCount(accountID models.AccID, sourceID string) (int, error) {
 	return m.SyncWithCountFunc(accountID, sourceID)
+}
+
+func (m *MockSyncService) CheckRateLimit(accountID models.AccID, sourceID string) error {
+	return m.CheckRateLimitFunc(accountID, sourceID)
 }
 
 func (m *MockAccountSourceService) OAuthLoginConfigForAccount() (*oauth2.Config, error) {

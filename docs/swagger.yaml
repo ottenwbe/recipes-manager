@@ -544,6 +544,12 @@ paths:
             additionalProperties:
               type: string
             type: object
+        "429":
+          description: Too Many Requests (see Retry-After header)
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Import from account source
       tags:
       - Account Sources
@@ -590,6 +596,12 @@ paths:
             type: object
         "404":
           description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "429":
+          description: Too Many Requests (see Retry-After header)
           schema:
             additionalProperties:
               type: string
@@ -670,6 +682,12 @@ paths:
             type: object
         "404":
           description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "429":
+          description: Too Many Requests (see Retry-After header)
           schema:
             additionalProperties:
               type: string
