@@ -48,8 +48,10 @@ type SourceClient interface {
 	ConnectedForAccount(accountID models.AccID) bool
 	RecipesForAccount(accountID models.AccID) SourceRecipes
 	DisconnectAccount(accountID models.AccID) error
-	// RefreshForAccount refreshes the account's OAuth token if expired
-	// (best effort; returns an error if the account has no connection)
+	// RefreshForAccount refreshes the account's source state: the OAuth
+	// token if expired, and - for local sources - the cached directory
+	// listing (best effort; returns an error if the account has no
+	// connection)
 	RefreshForAccount(accountID models.AccID) error
 	// ExportRecipesForAccount exports the given recipes to the account's
 	// source. Sources that are read-only (e.g. Google Drive) return
