@@ -4,12 +4,10 @@ package sources
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/internal/server/auth"
 	"github.com/ottenwbe/recipes-manager/models"
@@ -138,17 +136,14 @@ func (s *DefaultAccountSourceService) CreateAccountSource(accountID models.AccID
 		if s.localClient == nil {
 			return nil, errors.New("local client not initialized. Please ensure local.enabled=true and the service is properly configured")
 		}
-		// Set a default directory for this account under the base local directory
-		// Each account gets its own subdirectory: <base-local-dir>/<account-uuid>/
-		baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
-		defaultDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
-		s.localClient.SetRootDirectory(accountID, defaultDir)
-		
+		// Initialize with the account's default directory:
+		// <base-local-dir>/<account-uuid>/ (an empty custom path selects it)
+		s.localClient.SetRootDirectory(accountID, "")
+
 		log.WithFields(log.Fields{
 			"accountID": accountID,
 			"sourceID":  sourceID,
-			"directory": defaultDir,
-		}).Info("Local source created with directory")
+		}).Info("Local source created with default directory")
 	}
 
 	return accountSource, nil
@@ -228,6 +223,11 @@ func (s *DefaultAccountSourceService) ExportRecipes(accountID models.AccID, sour
 	case models.LocalSource:
 		if s.localClient == nil {
 			return 0, errors.New("no local client configured")
+		}
+		// Re-derive the root from the persisted config when the in-memory
+		// client state is missing (e.g. after a service restart)
+		if !s.localClient.ConnectedForAccount(accountID) {
+			s.localClient.SetRootDirectory(accountID, accountSource.Config["directory"])
 		}
 		return s.localClient.ExportRecipesForAccount(accountID, recipesToExport)
 	default:
@@ -325,23 +325,12 @@ func (s *DefaultAccountSourceService) CompleteOAuthFlow(accountID models.AccID, 
 		if s.localClient == nil {
 			return errors.New("local source integration is disabled")
 		}
-		// For local sources, the "code" parameter contains the directory path
-		// For operational ease, ensure custom directories are under the account's base directory
-		baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
-		accountBaseDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
-
-		// If code is provided, use it as a subdirectory under the account's base directory
-		// If empty, just use the account's base directory
-		var finalDir string
-		if code != "" {
-			// Strip leading slashes from custom path to avoid escaping the base directory
-			customPath := strings.TrimLeft(code, "/")
-			finalDir = filepath.Join(accountBaseDir, customPath)
-		} else {
-			finalDir = accountBaseDir
-		}
-
-		s.localClient.SetRootDirectory(accountID, finalDir)
+		// For local sources, the "code" parameter contains a directory path
+		// relative to the account's base directory (empty selects the default).
+		// Store the relative path in the config so the root can be re-derived
+		// under the current base directory after a restart.
+		customPath := strings.TrimLeft(code, "/")
+		s.localClient.SetRootDirectory(accountID, customPath)
 
 		// Register the connected client in the per-account source registry so the
 		// sync service can resolve it via ClientByAccount
@@ -362,7 +351,7 @@ func (s *DefaultAccountSourceService) CompleteOAuthFlow(accountID models.AccID, 
 		accountSource.SyncStatus = models.SyncStatusSynced
 		accountSource.LastSyncedAt = time.Now()
 		accountSource.Enabled = true
-		accountSource.Config["directory"] = finalDir
+		accountSource.Config["directory"] = customPath
 
 		return s.repository.UpdateAccountSource(accountSource)
 	}
@@ -428,9 +417,10 @@ func (s *DefaultAccountSourceService) TriggerSync(accountID models.AccID, source
 	if err != nil {
 		// Try to register it if it's a known type
 		if accountSource.Type == models.LocalSource && s.localClient != nil {
-			if err := s.localClient.ConnectOAuthForAccount(accountID, accountSource.Config["directory"]); err != nil {
-				log.WithError(err).Error("Failed to connect local client")
-			}
+			// Re-establish the root from the persisted config (in-memory state
+			// is lost across restarts). SetRootDirectory resolves relative and
+			// legacy absolute paths against the account base directory.
+			s.localClient.SetRootDirectory(accountID, accountSource.Config["directory"])
 			if err := s.sources.AddForAccount(
 				NewAccountSourceDescription(sid, accountSource.Name, "1.0", accountID),
 				s.localClient, accountID,

@@ -320,31 +320,53 @@ func (c *LocalClient) ID() SourceID {
 }
 
 // ConnectOAuthForAccount - For local sources, we don't use OAuth, but we need to
-// initialize the account's local storage directory
+// initialize the account's local storage directory. The "code" parameter contains
+// the directory path (relative to the account's base directory; empty selects the
+// base directory itself).
 func (c *LocalClient) ConnectOAuthForAccount(accountID models.AccID, code string) error {
+	finalDir := resolveAccountRoot(accountID, code)
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	// For local sources, the "code" parameter contains the directory path
-	// For operational ease, ensure all directories are under the account's base directory
-	baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
-	accountBaseDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
-
-	// If code is provided, use it as a subdirectory under the account's base directory
-	// If empty, just use the account's base directory
-	var finalDir string
-	if code != "" {
-		// Strip leading slashes from custom path to avoid escaping the base directory
-		customPath := strings.TrimLeft(code, "/")
-		finalDir = filepath.Join(accountBaseDir, customPath)
-	} else {
-		finalDir = accountBaseDir
-	}
 
 	c.accountRoots[accountID] = finalDir
 	c.accountRecipes[accountID] = newLocalRecipes(finalDir, accountID)
 
 	return nil
+}
+
+// resolveAccountRoot returns the final root directory for an account's local
+// source:
+//   - an empty storedDirectory selects the account's default directory
+//     (<base-local-dir>/<account-uuid>)
+//   - a relative value is resolved under the account's base directory
+//   - an absolute value (e.g. a directory persisted by an earlier version) is
+//     accepted only when it stays within the account's base directory;
+//     anything else falls back to the default (defense in depth against
+//     path traversal)
+func resolveAccountRoot(accountID models.AccID, storedDirectory string) string {
+	baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
+	accountBaseDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
+
+	if storedDirectory == "" {
+		return accountBaseDir
+	}
+
+	candidate := storedDirectory
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(accountBaseDir, candidate)
+	}
+	cleaned := filepath.Clean(candidate)
+
+	if cleaned != accountBaseDir && !strings.HasPrefix(cleaned, accountBaseDir+string(os.PathSeparator)) {
+		log.WithFields(log.Fields{
+			"accountID": accountID,
+			"directory": storedDirectory,
+			"baseDir":   accountBaseDir,
+		}).Warn("Local source directory escapes the account base directory; using the default")
+		return accountBaseDir
+	}
+	return cleaned
 }
 
 // ConnectedForAccount checks if an account has a local source configured
@@ -362,11 +384,10 @@ func (c *LocalClient) RecipesForAccount(accountID models.AccID) recipes.Recipes 
 	defer c.mu.Unlock()
 
 	if _, exists := c.accountRecipes[accountID]; !exists {
-		// Initialize if not exists with account-specific subdirectory
-		baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
-		defaultDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
-		c.accountRoots[accountID] = defaultDir
-		c.accountRecipes[accountID] = newLocalRecipes(defaultDir, accountID)
+		// Initialize lazily with the account's default directory
+		finalDir := resolveAccountRoot(accountID, "")
+		c.accountRoots[accountID] = finalDir
+		c.accountRecipes[accountID] = newLocalRecipes(finalDir, accountID)
 	}
 	return c.accountRecipes[accountID]
 }
@@ -507,25 +528,15 @@ func (c *LocalClient) GetRootDirectory(accountID models.AccID) (string, error) {
 	return root, nil
 }
 
-// SetRootDirectory sets the root directory for an account's local source
+// SetRootDirectory sets the root directory for an account's local source.
+// directory is resolved via resolveAccountRoot: empty selects the account's
+// default directory, relative values resolve under the account base, and
+// absolute values are accepted only within it.
 func (c *LocalClient) SetRootDirectory(accountID models.AccID, directory string) {
+	finalDir := resolveAccountRoot(accountID, directory)
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	// For operational ease, ensure custom directories are under the account's base directory
-	baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
-	accountBaseDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
-
-	// If directory is provided, use it as a subdirectory under the account's base directory
-	// If empty, just use the account's base directory
-	var finalDir string
-	if directory != "" {
-		// Strip leading slashes from custom path to avoid escaping the base directory
-		customPath := strings.TrimLeft(directory, "/")
-		finalDir = filepath.Join(accountBaseDir, customPath)
-	} else {
-		finalDir = accountBaseDir
-	}
 
 	c.accountRoots[accountID] = finalDir
 	// Update the recipes for this account
