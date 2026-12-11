@@ -3,6 +3,7 @@
 package recipes
 
 import (
+	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/ottenwbe/recipes-manager/internal/config"
@@ -11,6 +12,11 @@ import (
 	"github.com/ottenwbe/recipes-manager/models"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
+
+// nilOwner is the zero-value account ID. Recipes inserted directly in tests
+// (via models.NewRecipe) and recipes created through the API in dev mode
+// (AllowUnauthenticatedWrites) are owned by it.
+var nilOwner = models.AccID(uuid.Nil)
 
 var _ = Describe("recipes db", func() {
 
@@ -134,9 +140,9 @@ var _ = Describe("recipes db", func() {
 				Name:    "testRecipePic",
 				Picture: "thisisabas64picture",
 			}
-			err = recipeDB.AddPicture(expectedResult)
+			err = recipeDB.AddPicture(expectedResult, nilOwner)
 			Expect(err).To(BeNil())
-			pic := recipeDB.Picture(expectedResult.ID, expectedResult.Name)
+			pic := recipeDB.Picture(expectedResult.ID, expectedResult.Name, nilOwner)
 			Expect(pic).NotTo(BeNil())
 			Expect(pic).To(Equal(expectedResult))
 		})
@@ -147,9 +153,9 @@ var _ = Describe("recipes db", func() {
 				Name:    "testRecipePic",
 				Picture: "thisisabas64picture",
 			}
-			err = recipeDB.AddPicture(expectedResult)
+			err = recipeDB.AddPicture(expectedResult, nilOwner)
 			Expect(err).To(BeNil())
-			recipe := recipeDB.Get(testRecipe1.ID)
+			recipe := recipeDB.Get(testRecipe1.ID, nilOwner)
 			Expect(recipe.PictureLink).To(ContainElement(expectedResult.Name))
 		})
 
@@ -159,15 +165,15 @@ var _ = Describe("recipes db", func() {
 				Name:    "testRecipePic",
 				Picture: "thisisabas64picture",
 			}
-			err = recipeDB.AddPicture(add)
+			err = recipeDB.AddPicture(add, nilOwner)
 			expectedResult := &models.RecipePicture{
 				ID:      testRecipe1.ID,
 				Name:    "testRecipePic2",
 				Picture: "thisisabas64picture2",
 			}
-			err = recipeDB.AddPicture(expectedResult)
+			err = recipeDB.AddPicture(expectedResult, nilOwner)
 			Expect(err).To(BeNil())
-			pic := recipeDB.Picture(expectedResult.ID, expectedResult.Name)
+			pic := recipeDB.Picture(expectedResult.ID, expectedResult.Name, nilOwner)
 			Expect(pic).To(Equal(expectedResult))
 			Expect(pic).NotTo(Equal(add))
 		})
@@ -178,15 +184,15 @@ var _ = Describe("recipes db", func() {
 				Name:    "testRecipePic",
 				Picture: "thisisabas64picture",
 			}
-			err = recipeDB.AddPicture(expectedResult1)
+			err = recipeDB.AddPicture(expectedResult1, nilOwner)
 			expectedResult2 := &models.RecipePicture{
 				ID:      testRecipe2.ID,
 				Name:    "testRecipePic",
 				Picture: "thisisabas64picture",
 			}
-			err = recipeDB.AddPicture(expectedResult2)
+			err = recipeDB.AddPicture(expectedResult2, nilOwner)
 			Expect(err).To(BeNil())
-			pics := recipeDB.Pictures(expectedResult1.ID)
+			pics := recipeDB.Pictures(expectedResult1.ID, nilOwner)
 			Expect(pics).To(HaveLen(1))
 		})
 
@@ -198,6 +204,7 @@ var _ = Describe("recipes db", func() {
 			err      error
 			coreDB   db.DB
 			recipeDB RecipeDB
+			mongoDB  *MongoRecipeDB
 		)
 
 		BeforeEach(func() {
@@ -206,6 +213,7 @@ var _ = Describe("recipes db", func() {
 			Expect(err).ToNot(HaveOccurred())
 			recipeDB, err = NewRecipeDB(coreDB)
 			Expect(err).ToNot(HaveOccurred())
+			mongoDB = recipeDB.(*MongoRecipeDB)
 		})
 
 		AfterEach(func() {
@@ -232,8 +240,8 @@ var _ = Describe("recipes db", func() {
 			}
 			err = recipeDB.Insert(expectedResult)
 			Expect(err).To(BeNil())
-			recipe, err := recipeDB.GetByName(expectedResult.Name)
-			defer recipeDB.RemoveByName(expectedResult.Name)
+			recipe, err := mongoDB.GetByName(expectedResult.Name)
+			defer mongoDB.RemoveByName(expectedResult.Name)
 			Expect(err).To(BeNil())
 			Expect(recipe).To(Equal(expectedResult))
 		})
@@ -249,11 +257,11 @@ var _ = Describe("recipes db", func() {
 			}
 			err = recipeDB.Insert(testInput)
 			Expect(err).To(BeNil())
-			err := recipeDB.Remove(testInput.ID)
+			err := recipeDB.RemoveByOwner(testInput.ID, nilOwner)
 			Expect(err).To(BeNil())
 
 			// Try to find it after it has been removed ...
-			recipe, err := recipeDB.GetByName(testInput.Name)
+			recipe, err := mongoDB.GetByName(testInput.Name)
 			Expect(err).ToNot(BeNil())
 			Expect(recipe).ToNot(Equal(testInput))
 		})
@@ -269,11 +277,11 @@ var _ = Describe("recipes db", func() {
 			}
 			err = recipeDB.Insert(testInput)
 			Expect(err).To(BeNil())
-			err := recipeDB.RemoveByName(testInput.Name)
+			err := mongoDB.RemoveByName(testInput.Name)
 			Expect(err).To(BeNil())
 
 			// Try to find it after it has been removed ...
-			recipe, err := recipeDB.GetByName(testInput.Name)
+			recipe, err := mongoDB.GetByName(testInput.Name)
 			Expect(err).ToNot(BeNil())
 			Expect(recipe).ToNot(Equal(testInput))
 		})
@@ -288,7 +296,7 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
-			defer recipeDB.RemoveByName(expectedResult.Name)
+			defer mongoDB.RemoveByName(expectedResult.Name)
 			expectedResult2 := &models.Recipe{
 				ID:          models.NewRecipeID(),
 				Name:        "something",
@@ -298,9 +306,9 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult2)
-			defer recipeDB.RemoveByName(expectedResult2.Name)
+			defer mongoDB.RemoveByName(expectedResult2.Name)
 
-			recipes := recipeDB.IDs(&models.RecipeSearchFilter{Name: "something", Description: "describes"})
+			recipes := recipeDB.IDs(&models.RecipeSearchFilter{Name: "something", Description: "describes"}, nilOwner)
 
 			Expect(err).To(BeNil())
 			Expect(recipes.Recipes).To(ContainElement(expectedResult.ID.String()))
@@ -317,7 +325,7 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
-			defer recipeDB.RemoveByName(expectedResult.Name)
+			defer mongoDB.RemoveByName(expectedResult.Name)
 			unExpectedResult := &models.Recipe{
 				ID:          models.NewRecipeID(),
 				Name:        "noValidTestRecipe",
@@ -327,9 +335,9 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(unExpectedResult)
-			defer recipeDB.RemoveByName(unExpectedResult.Name)
+			defer mongoDB.RemoveByName(unExpectedResult.Name)
 
-			recipes := recipeDB.IDs(&models.RecipeSearchFilter{Description: "describes"})
+			recipes := recipeDB.IDs(&models.RecipeSearchFilter{Description: "describes"}, nilOwner)
 
 			Expect(err).To(BeNil())
 			Expect(recipes.Recipes).To(ContainElement(expectedResult.ID.String()))
@@ -345,9 +353,9 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
-			defer recipeDB.RemoveByName(expectedResult.Name)
+			defer mongoDB.RemoveByName(expectedResult.Name)
 
-			recipes := recipeDB.IDs(&models.RecipeSearchFilter{Name: "test"})
+			recipes := recipeDB.IDs(&models.RecipeSearchFilter{Name: "test"}, nilOwner)
 
 			Expect(err).To(BeNil())
 			Expect(recipes.Recipes).To(ContainElement(expectedResult.ID.String()))
@@ -363,9 +371,9 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
-			defer recipeDB.RemoveByName(expectedResult.Name)
+			defer mongoDB.RemoveByName(expectedResult.Name)
 
-			recipes := recipeDB.List()
+			recipes := recipeDB.List(nilOwner)
 
 			Expect(err).To(BeNil())
 			Expect(recipes).To(ContainElement(expectedResult))
@@ -381,9 +389,9 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
-			defer recipeDB.RemoveByName(expectedResult.Name)
+			defer mongoDB.RemoveByName(expectedResult.Name)
 
-			n := recipeDB.Num()
+			n := recipeDB.Num(nilOwner)
 
 			Expect(n).To(BeNumerically("==", 1))
 		})
@@ -398,9 +406,9 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
-			defer recipeDB.RemoveByName(expectedResult.Name)
+			defer mongoDB.RemoveByName(expectedResult.Name)
 
-			r := recipeDB.Random()
+			r := recipeDB.Random(nilOwner)
 
 			Expect(err).To(BeNil())
 			Expect(r).To(Equal(expectedResult))
@@ -416,9 +424,9 @@ var _ = Describe("recipes db", func() {
 				Servings:    1,
 			}
 			recipeDB.Insert(expectedResult)
-			defer recipeDB.RemoveByName(expectedResult.Name)
+			defer mongoDB.RemoveByName(expectedResult.Name)
 
-			names := recipeDB.IDs(&models.RecipeSearchFilter{})
+			names := recipeDB.IDs(&models.RecipeSearchFilter{}, nilOwner)
 
 			Expect(names.Recipes).To(ContainElement(expectedResult.ID.String()))
 		})

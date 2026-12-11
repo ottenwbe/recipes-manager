@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/internal/server/auth"
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
@@ -423,7 +422,7 @@ func (s *DefaultAccountSourceService) TriggerSync(accountID models.AccID, source
 
 	// For now, just count the recipes to simulate sync
 	// The actual sync will be handled by the syncService.SyncWithCount method
-	var accountRecipes recipes.Recipes
+	var accountRecipes SourceRecipes
 
 	switch accountSource.Type {
 	case models.LocalSource:

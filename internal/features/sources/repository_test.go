@@ -10,7 +10,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/models"
 )
 
@@ -108,7 +107,7 @@ func (testSource) ConnectedForAccount(accountID models.AccID) bool {
 	panic("implement me")
 }
 
-func (testSource) RecipesForAccount(accountID models.AccID) recipes.Recipes {
+func (testSource) RecipesForAccount(accountID models.AccID) SourceRecipes {
 	panic("implement me")
 }
 

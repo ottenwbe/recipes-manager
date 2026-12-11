@@ -848,12 +848,6 @@ paths:
             additionalProperties:
               type: string
             type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties:
-              type: string
-            type: object
       summary: Get Recipes
       tags:
       - Recipes
@@ -887,7 +881,8 @@ paths:
       - Recipes
   /recipes-count:
     get:
-      description: The number of recipes is returned that is managed by the service.
+      description: The number of recipes accessible to the authenticated account is
+        returned (public + the account's private recipes).
       produces:
       - application/json
       responses:
@@ -895,6 +890,12 @@ paths:
           description: OK
           schema:
             type: integer
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Get the number of recipes
       tags:
       - Recipes
@@ -926,7 +927,7 @@ paths:
   /recipes/{recipe}:
     delete:
       description: Deletes a recipe by id. Only the owner of the recipe may delete
-        it.
+        it; a foreign or missing recipe yields a uniform 404.
       parameters:
       - description: models.Recipe ID
         in: path
@@ -940,12 +941,6 @@ paths:
           description: No Content
         "401":
           description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "403":
-          description: Forbidden
           schema:
             additionalProperties:
               type: string
@@ -984,8 +979,8 @@ paths:
             additionalProperties:
               type: string
             type: object
-        "403":
-          description: Forbidden
+        "404":
+          description: Not Found
           schema:
             additionalProperties:
               type: string
@@ -997,7 +992,7 @@ paths:
       consumes:
       - application/json
       description: A specific recipe is updated. Only the owner of the recipe may
-        update it.
+        update it; a foreign or missing recipe yields a uniform 404.
       parameters:
       - description: models.Recipe ID
         in: path
@@ -1021,12 +1016,6 @@ paths:
             additionalProperties:
               type: string
             type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties:
-              type: string
-            type: object
         "404":
           description: Not Found
           schema:
@@ -1038,7 +1027,9 @@ paths:
       - Recipes
   /recipes/{recipe}/pictures:
     get:
-      description: Get all pictures of a recipe
+      description: Get all pictures of a recipe. Requires authentication; the pictures
+        are only returned when the recipe is accessible to the account (public or
+        owned).
       parameters:
       - description: models.Recipe ID
         in: path
@@ -1054,12 +1045,26 @@ paths:
             additionalProperties:
               $ref: '#/definitions/models.RecipePicture'
             type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Get all pictures of a recipe
       tags:
       - Recipes
   /recipes/{recipe}/pictures/{name}:
     get:
-      description: A specific picture of a specific recipe is returned
+      description: A specific picture of a specific recipe is returned. Requires authentication;
+        the picture is only returned when the recipe is accessible to the account
+        (public or owned).
       parameters:
       - description: models.Recipe ID
         in: path
@@ -1078,6 +1083,18 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.RecipePicture'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Get a picture of a recipe
       tags:
       - Recipes

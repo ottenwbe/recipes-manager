@@ -4,11 +4,9 @@ package sources
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/config"
-	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
@@ -25,16 +22,14 @@ import (
 	"google.golang.org/api/option"
 )
 
-// driveRecipes is a cache for recipes from Drive
+// driveRecipes is a cache for recipes from Drive. It implements SourceRecipes:
+// it only ever holds the recipes of the account it was created for, so no
+// owner scoping is needed (see SourceRecipes in source.go).
 type driveRecipes struct {
 	driveService *drive.Service
 	pictures     map[models.RecipeID]map[string]*models.RecipePicture
 	recipes      []*models.Recipe
 	initializer  sync.Once
-}
-
-func (r *driveRecipes) Find(search string) ([]*models.Recipe, error) {
-	return nil, errors.New(models.NotSupportedError)
 }
 
 func newDriveRecipes(driveService *drive.Service) *driveRecipes {
@@ -63,10 +58,6 @@ func cacheDriveRecipesFromFiles(driveService *drive.Service, fileList *drive.Fil
 	return resultRecipes, resultPictures
 }
 
-func (r *driveRecipes) Update(id models.RecipeID, recipe *models.Recipe) error {
-	return errors.New(models.NotSupportedError)
-}
-
 func appendPictures(pictures map[string]*models.RecipePicture, resultPictures map[models.RecipeID]map[string]*models.RecipePicture, id models.RecipeID) map[models.RecipeID]map[string]*models.RecipePicture {
 	for name, pic := range pictures {
 		if _, ok := resultPictures[id]; !ok {
@@ -75,29 +66,6 @@ func appendPictures(pictures map[string]*models.RecipePicture, resultPictures ma
 		resultPictures[id][name] = pic
 	}
 	return resultPictures
-}
-
-// Insert is not supported for Drive
-func (r *driveRecipes) Insert(recipe *models.Recipe) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// Remove is not supported for Drive
-func (r *driveRecipes) RemoveByName(name string) error {
-	return errors.New(models.NotSupportedError)
-}
-
-func (r *driveRecipes) Remove(id models.RecipeID) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// Picture by ID and name
-func (r *driveRecipes) Picture(id models.RecipeID, name string) *models.RecipePicture {
-	r.ensureCache()
-	if pic, ok := r.pictures[id][name]; ok {
-		return pic
-	}
-	return nil
 }
 
 // Pictures of a given recipe
@@ -121,132 +89,16 @@ func (r *driveRecipes) ensureCache() {
 	})
 }
 
-// AddPicture is not supported for Drive
-func (r *driveRecipes) AddPicture(pic *models.RecipePicture) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// GetByName is not supported for Drive
-func (r *driveRecipes) GetByName(name string) (*models.Recipe, error) {
-	return nil, errors.New(models.NotSupportedError)
-}
-
-// Get a recipe by ID
-func (r *driveRecipes) Get(id models.RecipeID) *models.Recipe {
-	r.ensureCache()
-	for _, recipe := range r.recipes {
-		if recipe.ID.String() == id.String() {
-			return recipe
-		}
-	}
-	return models.NewInvalidRecipe()
-}
-
 // Num recipes that are found in Drive
 func (r *driveRecipes) Num() int64 {
 	r.ensureCache()
 	return int64(len(r.List()))
 }
 
-// Random recipe from Drive
-func (r *driveRecipes) Random() *models.Recipe {
-	r.ensureCache()
-	list := r.List()
-	if len(list) > 0 {
-		nBig, err := rand.Int(rand.Reader, big.NewInt(int64(len(list))))
-		if err != nil {
-			log.WithError(err).Error("Could not generate random recipe")
-			return models.NewInvalidRecipe()
-		}
-		return list[int(nBig.Int64())]
-	}
-	return models.NewInvalidRecipe()
-}
-
-// IDs returns a list of all recipe IDs
-func (r *driveRecipes) IDs(*models.RecipeSearchFilter) models.RecipeList {
-	r.ensureCache()
-	recipeNames := make([]string, 0)
-	for _, recipe := range r.List() {
-		recipeNames = append(recipeNames, recipe.Name)
-	}
-	return models.RecipeList{Recipes: recipeNames}
-}
-
 // List all recipes
 func (r *driveRecipes) List() []*models.Recipe {
 	r.ensureCache()
 	return r.recipes
-}
-
-// ListByOwner returns all recipes owned by the given account.
-// Recipes from a Google Drive source are not owned by a local account,
-// so this returns the matching subset of the cached recipes (usually empty).
-func (r *driveRecipes) ListByOwner(owner models.AccID) []*models.Recipe {
-	r.ensureCache()
-	owned := make([]*models.Recipe, 0)
-	for _, recipe := range r.recipes {
-		if recipe.Owner == owner {
-			owned = append(owned, recipe)
-		}
-	}
-	return owned
-}
-
-// UpdateByOwner is not supported by the drive source
-func (r *driveRecipes) UpdateByOwner(models.RecipeID, models.AccID, *models.Recipe) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// RemoveByOwner is not supported by the drive source
-func (r *driveRecipes) RemoveByOwner(models.RecipeID, models.AccID) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// DeleteRecipesByOwner is not supported by the drive source
-// (Drive recipes are read-only and not stored in our database)
-func (r *driveRecipes) DeleteRecipesByOwner(owner models.AccID) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// ListAccessible returns all recipes accessible to the given user (public + user's private recipes)
-// For Drive source, all recipes are considered public (from external sources)
-func (r *driveRecipes) ListAccessible(owner models.AccID) []*models.Recipe {
-	r.ensureCache()
-	return r.recipes
-}
-
-// ListPublic returns all PUBLIC recipes
-// For Drive source, all recipes are considered public
-func (r *driveRecipes) ListPublic() []*models.Recipe {
-	r.ensureCache()
-	return r.recipes
-}
-
-// RandomAccessible returns a random recipe accessible to the given user
-// For Drive source, returns a random recipe from the cache
-func (r *driveRecipes) RandomAccessible(owner models.AccID) *models.Recipe {
-	r.ensureCache()
-	if len(r.recipes) == 0 {
-		return models.NewInvalidRecipe()
-	}
-	// crypto/rand pick (gosec G404-safe); fall back to the first entry on error
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(r.recipes))))
-	if err != nil {
-		return r.recipes[0]
-	}
-	return r.recipes[n.Int64()]
-}
-
-// IDsAccessible returns recipe IDs accessible to the given user
-// For Drive source, returns all recipe IDs
-func (r *driveRecipes) IDsAccessible(filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
-	r.ensureCache()
-	result := make([]string, 0)
-	for _, recipe := range r.recipes {
-		result = append(result, recipe.ID.String())
-	}
-	return models.RecipeList{Recipes: result}
 }
 
 const (
@@ -273,7 +125,7 @@ func init() {
 // DriveClient is handling the interaction with Drive.
 // All connections are per-account (the old global connection was removed).
 type DriveClient struct {
-	accountRecipes map[models.AccID]recipes.Recipes
+	accountRecipes map[models.AccID]SourceRecipes
 	accountTokens  map[models.AccID]*oauth2.Token
 	mu             sync.Mutex
 }
@@ -301,7 +153,7 @@ func (c *DriveClient) Version() string {
 
 // RecipesForAccount returns the recipes for a specific account,
 // or nil if the account has no connected source
-func (c *DriveClient) RecipesForAccount(accountID models.AccID) recipes.Recipes {
+func (c *DriveClient) RecipesForAccount(accountID models.AccID) SourceRecipes {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if recipes, ok := c.accountRecipes[accountID]; ok {
@@ -381,7 +233,7 @@ func (c *DriveClient) DisconnectAccount(accountID models.AccID) error {
 // OpenNewGoogleDriveConnection creates a DriveClient with empty per-account caches
 func OpenNewGoogleDriveConnection() *DriveClient {
 	return &DriveClient{
-		accountRecipes: make(map[models.AccID]recipes.Recipes),
+		accountRecipes: make(map[models.AccID]SourceRecipes),
 		accountTokens:  make(map[models.AccID]*oauth2.Token),
 	}
 }

@@ -13,12 +13,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/config"
-	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 )
 
-// localRecipes is a Recipes implementation for local filesystem operations
+// localRecipes is a SourceRecipes implementation for local filesystem operations.
+// It only ever holds the recipes of the account it was created for, so no
+// owner scoping is needed (see SourceRecipes in source.go).
 type localRecipes struct {
 	rootDir     string // Root directory for recipes
 	accountID   models.AccID
@@ -115,104 +116,12 @@ func (r *localRecipes) List() []*models.Recipe {
 	return r.recipes
 }
 
-// ListByOwner returns all recipes owned by the given account
-func (r *localRecipes) ListByOwner(owner models.AccID) []*models.Recipe {
-	r.ensureCache()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	// For local source, all recipes are owned by the account
-	if owner == r.accountID {
-		return r.recipes
-	}
-	return []*models.Recipe{}
-}
-
-// IDs returns recipe IDs matching the filter
-func (r *localRecipes) IDs(filterQuery *models.RecipeSearchFilter) models.RecipeList {
-	r.ensureCache()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	var result []string
-	for _, recipe := range r.recipes {
-		if filterQuery != nil {
-			// Apply filter if provided
-			if filterQuery.Name != "" && !strings.Contains(strings.ToLower(recipe.Name), strings.ToLower(filterQuery.Name)) {
-				continue
-			}
-			if filterQuery.Description != "" && !strings.Contains(strings.ToLower(recipe.Description), strings.ToLower(filterQuery.Description)) {
-				continue
-			}
-			// TODO: Add ingredient filtering
-		}
-		result = append(result, recipe.ID.String())
-	}
-	return models.RecipeList{Recipes: result}
-}
-
-// IDsAccessible returns recipe IDs accessible to the given user
-func (r *localRecipes) IDsAccessible(filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
-	r.ensureCache()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	// For local source, only the account owner can access their recipes
-	if owner != r.accountID {
-		return models.RecipeList{Recipes: []string{}}
-	}
-
-	return r.IDs(filterQuery)
-}
-
 // Num returns the number of recipes
 func (r *localRecipes) Num() int64 {
 	r.ensureCache()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return int64(len(r.recipes))
-}
-
-// Get returns a recipe by ID
-func (r *localRecipes) Get(id models.RecipeID) *models.Recipe {
-	r.ensureCache()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	for _, recipe := range r.recipes {
-		if recipe.ID == id {
-			return recipe
-		}
-	}
-	return models.NewInvalidRecipe()
-}
-
-// GetByName returns a recipe by name
-func (r *localRecipes) GetByName(name string) (*models.Recipe, error) {
-	r.ensureCache()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	for _, recipe := range r.recipes {
-		if recipe.Name == name {
-			return recipe, nil
-		}
-	}
-	return nil, errors.New("recipe not found")
-}
-
-// Picture returns a picture by ID and name
-func (r *localRecipes) Picture(id models.RecipeID, name string) *models.RecipePicture {
-	r.ensureCache()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if pics, ok := r.pictures[id]; ok {
-		if pic, ok := pics[name]; ok {
-			return pic
-		}
-	}
-	return models.NewInvalidRecipePicture()
 }
 
 // Pictures returns all pictures for a recipe
@@ -227,75 +136,10 @@ func (r *localRecipes) Pictures(id models.RecipeID) map[string]*models.RecipePic
 	return nil
 }
 
-// Random returns a random recipe
-func (r *localRecipes) Random() *models.Recipe {
-	r.ensureCache()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if len(r.recipes) == 0 {
-		return models.NewInvalidRecipe()
-	}
-	// Simple random selection (not cryptographically secure, but fine for this use case)
-	// Use the first byte of a new UUID as a pseudo-random index
-	newUUID := uuid.New()
-	// Use the first byte of the UUID as a pseudo-random number
-	idx := int(newUUID[0]) % len(r.recipes)
-	if idx < 0 {
-		idx = 0
-	}
-	return r.recipes[idx]
-}
-
-// Insert is not supported for local source (read-only from filesystem)
-func (r *localRecipes) Insert(recipe *models.Recipe) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// Update is not supported for local source (read-only from filesystem)
-func (r *localRecipes) Update(id models.RecipeID, recipe *models.Recipe) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// UpdateByOwner is not supported for local source
-func (r *localRecipes) UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// AddPicture is not supported for local source (pictures are read from filesystem)
-func (r *localRecipes) AddPicture(pic *models.RecipePicture) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// Remove is not supported for local source
-func (r *localRecipes) Remove(id models.RecipeID) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// RemoveByOwner is not supported for local source
-func (r *localRecipes) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// RemoveByName is not supported for local source
-func (r *localRecipes) RemoveByName(name string) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// DeleteRecipesByOwner is not supported for local source
-func (r *localRecipes) DeleteRecipesByOwner(owner models.AccID) error {
-	return errors.New(models.NotSupportedError)
-}
-
-// Find is not supported for local source
-func (r *localRecipes) Find(search string) ([]*models.Recipe, error) {
-	return nil, errors.New(models.NotSupportedError)
-}
-
 // LocalClient implements SourceClient for local file system operations
 // Local sources don't require OAuth - they work directly with files
 type LocalClient struct {
-	accountRecipes map[models.AccID]recipes.Recipes
+	accountRecipes map[models.AccID]SourceRecipes
 	accountRoots   map[models.AccID]string // Account ID -> root directory for local files
 	mu             sync.Mutex
 }
@@ -303,7 +147,7 @@ type LocalClient struct {
 // NewLocalClient creates a new LocalClient
 func NewLocalClient() *LocalClient {
 	return &LocalClient{
-		accountRecipes: make(map[models.AccID]recipes.Recipes),
+		accountRecipes: make(map[models.AccID]SourceRecipes),
 		accountRoots:   make(map[models.AccID]string),
 	}
 }
@@ -379,7 +223,7 @@ func (c *LocalClient) ConnectedForAccount(accountID models.AccID) bool {
 }
 
 // RecipesForAccount returns the recipes interface for an account
-func (c *LocalClient) RecipesForAccount(accountID models.AccID) recipes.Recipes {
+func (c *LocalClient) RecipesForAccount(accountID models.AccID) SourceRecipes {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -715,18 +559,4 @@ func parseRecipeFromHTML(htmlContent string) (*models.Recipe, error) {
 	// This is a placeholder - not used in the new implementation
 	log.Warn("HTML recipe parsing not yet fully implemented")
 	return nil, errors.New("HTML recipe parsing not yet implemented")
-}
-
-// LocalClient needs to provide access to pictures from the Recipes interface
-// This is already handled by the localRecipes.Pictures() method
-
-// LocalRecipes returns the localRecipes instance for an account (for picture access)
-func (c *LocalClient) GetLocalRecipes(accountID models.AccID) *localRecipes {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if lr, ok := c.accountRecipes[accountID].(*localRecipes); ok {
-		return lr
-	}
-	return nil
 }

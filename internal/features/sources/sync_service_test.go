@@ -14,75 +14,16 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// fakeRecipes is a minimal in-memory recipes.Recipes implementation
+// fakeRecipes is a minimal in-memory SourceRecipes implementation
 type fakeRecipes struct {
 	list     []*models.Recipe
 	pictures map[models.RecipeID]map[string]*models.RecipePicture
 }
 
 func (f *fakeRecipes) List() []*models.Recipe { return f.list }
-func (f *fakeRecipes) ListByOwner(owner models.AccID) []*models.Recipe {
-	var out []*models.Recipe
-	for _, r := range f.list {
-		if r.Owner == owner {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-func (f *fakeRecipes) IDs(*models.RecipeSearchFilter) models.RecipeList { return models.RecipeList{} }
-func (f *fakeRecipes) IDsAccessible(*models.RecipeSearchFilter, models.AccID) models.RecipeList {
-	return models.RecipeList{}
-}
-func (f *fakeRecipes) ListAccessible(models.AccID) []*models.Recipe { return f.list }
-func (f *fakeRecipes) ListPublic() []*models.Recipe                 { return f.list }
-func (f *fakeRecipes) RandomAccessible(models.AccID) *models.Recipe {
-	if len(f.list) == 0 {
-		return models.NewInvalidRecipe()
-	}
-	return f.list[0]
-}
-func (f *fakeRecipes) Num() int64 { return int64(len(f.list)) }
-func (f *fakeRecipes) Get(id models.RecipeID) *models.Recipe {
-	for _, r := range f.list {
-		if r.ID == id {
-			return r
-		}
-	}
-	return nil
-}
-func (f *fakeRecipes) GetByName(name string) (*models.Recipe, error) { return nil, errors.New("nf") }
-func (f *fakeRecipes) Picture(id models.RecipeID, name string) *models.RecipePicture {
-	if pics, ok := f.pictures[id]; ok {
-		return pics[name]
-	}
-	return nil
-}
+func (f *fakeRecipes) Num() int64             { return int64(len(f.list)) }
 func (f *fakeRecipes) Pictures(id models.RecipeID) map[string]*models.RecipePicture {
 	return f.pictures[id]
-}
-func (f *fakeRecipes) Random() *models.Recipe             { return nil }
-func (f *fakeRecipes) Insert(recipe *models.Recipe) error { return errors.New("not supported") }
-func (f *fakeRecipes) Update(id models.RecipeID, recipe *models.Recipe) error {
-	return errors.New("not supported")
-}
-func (f *fakeRecipes) UpdateByOwner(models.RecipeID, models.AccID, *models.Recipe) error {
-	return errors.New("not supported")
-}
-func (f *fakeRecipes) AddPicture(pic *models.RecipePicture) error        { return nil }
-func (f *fakeRecipes) Remove(id models.RecipeID) error                   { return nil }
-func (f *fakeRecipes) RemoveByOwner(models.RecipeID, models.AccID) error { return nil }
-func (f *fakeRecipes) RemoveByName(name string) error                    { return nil }
-func (f *fakeRecipes) DeleteRecipesByOwner(owner models.AccID) error {
-	// Filter out recipes owned by the specified owner
-	var remaining []*models.Recipe
-	for _, r := range f.list {
-		if r.Owner != owner {
-			remaining = append(remaining, r)
-		}
-	}
-	f.list = remaining
-	return nil
 }
 
 // fakeSourceClient implements SourceClient with controllable per-account state
@@ -103,7 +44,7 @@ func (f *fakeSourceClient) ConnectedForAccount(accountID models.AccID) bool {
 	_, ok := f.recipesForAccount[accountID]
 	return ok
 }
-func (f *fakeSourceClient) RecipesForAccount(accountID models.AccID) recipes.Recipes {
+func (f *fakeSourceClient) RecipesForAccount(accountID models.AccID) SourceRecipes {
 	if r, ok := f.recipesForAccount[accountID]; ok {
 		return r
 	}
@@ -136,10 +77,19 @@ func newFakeRecipeDB() *fakeRecipeDB {
 func (f *fakeRecipeDB) Close() error { return nil }
 func (f *fakeRecipeDB) Ping() error  { return nil }
 func (f *fakeRecipeDB) Clear()       { f.recipes = make(map[models.RecipeID]*models.Recipe) }
-func (f *fakeRecipeDB) List() []*models.Recipe {
+
+// accessible returns true if the recipe is visible to the given account
+// (public or owned); mirrors the Mongo visibility semantics
+func (f *fakeRecipeDB) accessible(r *models.Recipe, owner models.AccID) bool {
+	return r.Visibility != models.VisibilityPrivate || r.Owner == owner
+}
+
+func (f *fakeRecipeDB) List(owner models.AccID) []*models.Recipe {
 	var out []*models.Recipe
 	for _, r := range f.recipes {
-		out = append(out, r)
+		if f.accessible(r, owner) {
+			out = append(out, r)
+		}
 	}
 	return out
 }
@@ -152,53 +102,65 @@ func (f *fakeRecipeDB) ListByOwner(owner models.AccID) []*models.Recipe {
 	}
 	return out
 }
-func (f *fakeRecipeDB) IDs(*models.RecipeSearchFilter) models.RecipeList { return models.RecipeList{} }
-func (f *fakeRecipeDB) IDsAccessible(*models.RecipeSearchFilter, models.AccID) models.RecipeList {
-	return models.RecipeList{}
-}
-func (f *fakeRecipeDB) ListAccessible(models.AccID) []*models.Recipe {
-	out := make([]*models.Recipe, 0, len(f.recipes))
+func (f *fakeRecipeDB) IDs(filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
+	result := make([]string, 0)
 	for _, r := range f.recipes {
-		out = append(out, r)
+		if f.accessible(r, owner) {
+			result = append(result, r.ID.String())
+		}
 	}
-	return out
+	return models.RecipeList{Recipes: result}
 }
-func (f *fakeRecipeDB) ListPublic() []*models.Recipe { return f.ListAccessible(models.AccID{}) }
-func (f *fakeRecipeDB) RandomAccessible(models.AccID) *models.Recipe {
+func (f *fakeRecipeDB) Random(owner models.AccID) *models.Recipe {
 	for _, r := range f.recipes {
+		if f.accessible(r, owner) {
+			return r
+		}
+	}
+	return models.NewInvalidRecipe()
+}
+func (f *fakeRecipeDB) Num(owner models.AccID) int64 {
+	var num int64
+	for _, r := range f.recipes {
+		if f.accessible(r, owner) {
+			num++
+		}
+	}
+	return num
+}
+func (f *fakeRecipeDB) NumByOwner(owner models.AccID) int64 {
+	var num int64
+	for _, r := range f.recipes {
+		if r.Owner == owner {
+			num++
+		}
+	}
+	return num
+}
+func (f *fakeRecipeDB) Get(id models.RecipeID, owner models.AccID) *models.Recipe {
+	if r, ok := f.recipes[id]; ok && f.accessible(r, owner) {
 		return r
 	}
 	return models.NewInvalidRecipe()
 }
-func (f *fakeRecipeDB) Num() int64 { return int64(len(f.recipes)) }
-func (f *fakeRecipeDB) Get(id models.RecipeID) *models.Recipe {
-	if r, ok := f.recipes[id]; ok {
+func (f *fakeRecipeDB) GetByOwner(id models.RecipeID, owner models.AccID) *models.Recipe {
+	if r, ok := f.recipes[id]; ok && r.Owner == owner {
 		return r
 	}
-	return nil
+	return models.NewInvalidRecipe()
 }
-func (f *fakeRecipeDB) GetByName(name string) (*models.Recipe, error) {
-	return nil, errors.New("not found")
+func (f *fakeRecipeDB) Picture(id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
+	return models.NewInvalidRecipePicture()
 }
-func (f *fakeRecipeDB) Picture(id models.RecipeID, name string) *models.RecipePicture { return nil }
-func (f *fakeRecipeDB) Pictures(id models.RecipeID) map[string]*models.RecipePicture {
-	return nil
+func (f *fakeRecipeDB) Pictures(id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
+	return make(map[string]*models.RecipePicture)
 }
-func (f *fakeRecipeDB) Random() *models.Recipe { return nil }
 func (f *fakeRecipeDB) Insert(recipe *models.Recipe) error {
 	if _, exists := f.recipes[recipe.ID]; exists {
 		return errors.New("duplicate id")
 	}
 	cp := *recipe
 	f.recipes[recipe.ID] = &cp
-	return nil
-}
-func (f *fakeRecipeDB) Update(id models.RecipeID, recipe *models.Recipe) error {
-	if _, exists := f.recipes[id]; !exists {
-		return errors.New("not found")
-	}
-	cp := *recipe
-	f.recipes[id] = &cp
 	return nil
 }
 func (f *fakeRecipeDB) UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
@@ -210,12 +172,11 @@ func (f *fakeRecipeDB) UpdateByOwner(id models.RecipeID, owner models.AccID, rec
 	f.recipes[id] = &cp
 	return nil
 }
-func (f *fakeRecipeDB) AddPicture(pic *models.RecipePicture) error {
+func (f *fakeRecipeDB) AddPicture(pic *models.RecipePicture, owner models.AccID) error {
+	if r, exists := f.recipes[pic.ID]; !exists || r.Owner != owner {
+		return recipes.ErrNotFoundOrNotOwned
+	}
 	f.pictures = append(f.pictures, pic)
-	return nil
-}
-func (f *fakeRecipeDB) Remove(id models.RecipeID) error {
-	delete(f.recipes, id)
 	return nil
 }
 func (f *fakeRecipeDB) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
@@ -224,8 +185,7 @@ func (f *fakeRecipeDB) RemoveByOwner(id models.RecipeID, owner models.AccID) err
 	}
 	return nil
 }
-func (f *fakeRecipeDB) RemoveByName(name string) error { return nil }
-func (f *fakeRecipeDB) DeleteRecipesByOwner(owner models.AccID) error {
+func (f *fakeRecipeDB) RemoveAllByOwner(owner models.AccID) error {
 	// Filter out recipes owned by the specified owner
 	for id, r := range f.recipes {
 		if r.Owner == owner {
@@ -280,7 +240,7 @@ var _ = Describe("SyncService", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(count).To(Equal(2))
 
-		for _, r := range db.List() {
+		for _, r := range db.ListByOwner(accID) {
 			Expect(r.Owner).To(Equal(accID))
 		}
 

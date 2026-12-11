@@ -59,6 +59,112 @@ All tests use **Ginkgo v2 + Gomega** (already in `go.mod`). Do not write plain `
 - Run tests with `make test` (runs `test.sh`: starts a MongoDB container, then `ginkgo -v -cover ./...`). DB-backed tests require that MongoDB, so prefer `make test` over raw `go test`. For a single package: `ginkgo ./recipes/...`.
 - New package? Add a `<pkg>_suite_test.go` bootstrap with `RunSpecs` before adding specs.
 
+## Configuration Management
+
+All configuration follows a consistent pattern to ensure maintainability, testability, and explicit dependencies:
+
+### Rules
+
+1. **Module-owned configuration**
+   - Each package defines its own configuration constants in a `constants.go` file or at the top of the relevant source file.
+
+2. **Module-prefixed naming**
+   - Configuration keys MUST use the module name as a prefix, e.g., `account.allowed_redirect_hosts`, `server.cors_origin`.
+   - Use lowercase with underscores for multi-word keys.
+
+3. **Constants for config keys**
+   - Config keys MUST be defined as package-level `const` values.
+   - Never use raw string literals for config keys in code.
+
+4. **Defaults in factory functions**
+   - Module defaults MUST be set in factory functions (e.g., `NewAuthMiddleware`, `NewService`) using `cfg.SetDefault()`.
+   - Do NOT use `init()` for setting defaults (non-deterministic order, hard to test).
+   - Do NOT rely on `main.go` for module-specific defaults.
+
+5. **Dependency injection**
+   - Pass `config.RecipeConfig` to struct constructors/factory functions.
+   - Store config as a field on the struct for access in methods.
+   - Do NOT access the global `config.Config` directly from package-level functions.
+
+6. **Access pattern**
+   - Within a struct method: `m.cfg.GetString(account.SomeConfigCfg)`
+   - In a factory function: `cfg.SetDefault(account.SomeConfigCfg, defaultValue)`
+
+### Example
+
+```go
+// internal/features/account/constants.go
+package account
+
+const AllowedRedirectHostsCfg = "account.allowed_redirect_hosts"
+
+// internal/features/account/auth.go
+type AuthService struct {
+    cfg  config.RecipeConfig
+    repo AccountRepository
+}
+
+func NewAuthService(cfg config.RecipeConfig, repo AccountRepository) *AuthService {
+    // Set module-specific defaults
+    cfg.SetDefault(AllowedRedirectHostsCfg, []string{})
+    return &AuthService{cfg: cfg, repo: repo}
+}
+
+func (a *AuthService) IsSafeRedirect(rawURL string) bool {
+    allowedHosts := a.cfg.GetStringSlice(AllowedRedirectHostsCfg)
+    // ... validation logic
+}
+
+// Usage in handler setup
+func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, cfg config.RecipeConfig) {
+    authService := NewAuthService(cfg, repo)
+    // ... register handlers
+}
+```
+
+## Recipe interfaces: DB-side scoping convention and source-side reads
+
+There are two recipe interfaces, split by responsibility:
+
+* **`recipes.Recipes` / `recipes.RecipeDB`** (`internal/features/recipes/recipes_interface.go`) —
+  the account-scoped database interface, implemented by `MongoRecipeDB` only. It backs the REST
+  API and the sync service (which copies source recipes into the database).
+* **`sources.SourceRecipes`** (`internal/features/sources/source.go`) — the minimal read-only
+  interface (`List`, `Pictures`, `Num`) implemented by the per-account source providers
+  (`localRecipes`, `driveRecipes`). A source only ever holds the recipes of the one account it
+  belongs to, so `SourceRecipes` deliberately has **no owner parameter and no visibility
+  scoping** — the data is isolated by construction. Providers must never implement
+  `recipes.Recipes`; the sync service stamps `recipe.Owner = accountID` before inserting into
+  the database.
+
+All `Recipes` methods follow one scoping convention, so account-facing code can never accidentally
+touch another account's data:
+
+1. **Accessible scope — no postfix.** `List(owner)`, `Get(id, owner)`, `IDs(filter, owner)`,
+   `Random(owner)`, `Num(owner)`, `Picture(id, name, owner)`/`Pictures(id, owner)` return what the
+   account can see: its own private recipes plus all public recipes.
+   `Get`/`GetByOwner` return an invalid recipe when the id does not exist or is not accessible.
+2. **Owned-only scope — `ByOwner` postfix.** `ListByOwner(owner)`, `GetByOwner(id, owner)`,
+   `NumByOwner(owner)`, `UpdateByOwner(id, owner, recipe)`, `RemoveByOwner(id, owner)`,
+   `RemoveAllByOwner(owner)`, `AddPicture(pic, owner)` operate only on recipes owned by the
+   account. Owner-guarded mutations return `ErrNotFoundOrNotOwned` when the recipe does not
+   exist or belongs to someone else (never a different "not found" error — that would leak
+   existence across accounts). API handlers map both "missing" and "not owned" onto the same
+   404 (anti-enumeration).
+3. **Mutations exist only in owned-only form.** There is no unscoped `Update`/`Remove` on the
+   interface. `Insert(recipe)` is the one exception: it creates a recipe and ownership comes
+   from `recipe.Owner`.
+4. **The owner is always an explicit `models.AccID` parameter.** The interface must not resolve
+   the account from request context — it is also used by the sync service and by tests.
+5. **Unscoped helpers stay off the interface.** Methods that ignore accounts entirely
+   (`MongoRecipeDB`'s concrete `Update`, `Remove`, `GetByName`, `RemoveByName`) exist as
+   concrete methods for internal and test use only. Account-facing handlers must never call
+   them.
+
+When adding a method to `Recipes`, first decide its scope (accessible vs. owned-only) and
+name it accordingly; update this convention only consciously. Source providers only ever
+implement `SourceRecipes` — do not add owner-aware methods to them.
+
 ## Design Documents
 
 The `design/` directory contains the system architecture and feature specifications. **[ARCHITECTURE.md](design/ARCHITECTURE.md)** is the primary reference for understanding the overall system architecture. Feature-specific designs are documented in files following the `FEATURE_*.md` naming pattern.

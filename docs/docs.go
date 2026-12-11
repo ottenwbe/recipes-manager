@@ -961,15 +961,6 @@ const docTemplate = `{
                                 "type": "string"
                             }
                         }
-                    },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
                     }
                 }
             },
@@ -1017,7 +1008,7 @@ const docTemplate = `{
         },
         "/recipes-count": {
             "get": {
-                "description": "The number of recipes is returned that is managed by the service.",
+                "description": "The number of recipes accessible to the authenticated account is returned (public + the account's private recipes).",
                 "produces": [
                     "application/json"
                 ],
@@ -1030,6 +1021,15 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "type": "integer"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -1145,8 +1145,8 @@ const docTemplate = `{
                             }
                         }
                     },
-                    "403": {
-                        "description": "Forbidden",
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -1157,7 +1157,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "A specific recipe is updated. Only the owner of the recipe may update it.",
+                "description": "A specific recipe is updated. Only the owner of the recipe may update it; a foreign or missing recipe yields a uniform 404.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1199,15 +1199,6 @@ const docTemplate = `{
                             }
                         }
                     },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -1220,7 +1211,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "Deletes a recipe by id. Only the owner of the recipe may delete it.",
+                "description": "Deletes a recipe by id. Only the owner of the recipe may delete it; a foreign or missing recipe yields a uniform 404.",
                 "produces": [
                     "application/json"
                 ],
@@ -1250,15 +1241,6 @@ const docTemplate = `{
                             }
                         }
                     },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -1273,7 +1255,7 @@ const docTemplate = `{
         },
         "/recipes/{recipe}/pictures": {
             "get": {
-                "description": "Get all pictures of a recipe",
+                "description": "Get all pictures of a recipe. Requires authentication; the pictures are only returned when the recipe is accessible to the account (public or owned).",
                 "produces": [
                     "application/json"
                 ],
@@ -1299,13 +1281,31 @@ const docTemplate = `{
                                 "$ref": "#/definitions/models.RecipePicture"
                             }
                         }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
                     }
                 }
             }
         },
         "/recipes/{recipe}/pictures/{name}": {
             "get": {
-                "description": "A specific picture of a specific recipe is returned",
+                "description": "A specific picture of a specific recipe is returned. Requires authentication; the picture is only returned when the recipe is accessible to the account (public or owned).",
                 "produces": [
                     "application/json"
                 ],
@@ -1334,6 +1334,24 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.RecipePicture"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
