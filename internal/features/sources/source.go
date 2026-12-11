@@ -6,7 +6,6 @@ package sources
 
 import (
 	"github.com/google/uuid"
-	"github.com/ottenwbe/recipes-manager/internal/features/recipes"
 	"github.com/ottenwbe/recipes-manager/models"
 )
 
@@ -24,12 +23,30 @@ func (s SourceID) String() string {
 	return uuid.UUID(s).String()
 }
 
+// SourceRecipes is the minimal read-only view that a per-account source
+// (local filesystem, Google Drive) exposes to the sync/export code.
+//
+// A source only ever holds the recipes of the one account it belongs to, so
+// unlike recipes.Recipes (the shared, account-scoped database interface)
+// there is no owner parameter and no visibility scoping — the data is already
+// isolated by construction. Sources are read-only here: syncing copies data
+// into the database, it never writes back to the source.
+type SourceRecipes interface {
+	// List returns all recipes of the source
+	List() []*models.Recipe
+	// Pictures returns all pictures of the recipe with the given ID
+	// (nil when the recipe has no pictures)
+	Pictures(id models.RecipeID) map[string]*models.RecipePicture
+	// Num returns the number of recipes of the source
+	Num() int64
+}
+
 // SourceClient interface — per-account connections only (the old global
 // source flow was removed; every source connection belongs to an account)
 type SourceClient interface {
 	ConnectOAuthForAccount(accountID models.AccID, code string) error
 	ConnectedForAccount(accountID models.AccID) bool
-	RecipesForAccount(accountID models.AccID) recipes.Recipes
+	RecipesForAccount(accountID models.AccID) SourceRecipes
 	DisconnectAccount(accountID models.AccID) error
 	// RefreshForAccount refreshes the account's OAuth token if expired
 	// (best effort; returns an error if the account has no connection)

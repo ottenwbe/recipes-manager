@@ -122,39 +122,48 @@ func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, cfg co
 }
 ```
 
-## Recipes interface: scoping & naming convention
+## Recipe interfaces: DB-side scoping convention and source-side reads
 
-The `Recipes` interface (`internal/features/recipes/recipes_interface.go`) is implemented
-by the shared `MongoRecipeDB` and by per-account providers (`localRecipes`, `driveRecipes`).
-All its methods follow one scoping convention, so account-facing code can never accidentally
+There are two recipe interfaces, split by responsibility:
+
+* **`recipes.Recipes` / `recipes.RecipeDB`** (`internal/features/recipes/recipes_interface.go`) —
+  the account-scoped database interface, implemented by `MongoRecipeDB` only. It backs the REST
+  API and the sync service (which copies source recipes into the database).
+* **`sources.SourceRecipes`** (`internal/features/sources/source.go`) — the minimal read-only
+  interface (`List`, `Pictures`, `Num`) implemented by the per-account source providers
+  (`localRecipes`, `driveRecipes`). A source only ever holds the recipes of the one account it
+  belongs to, so `SourceRecipes` deliberately has **no owner parameter and no visibility
+  scoping** — the data is isolated by construction. Providers must never implement
+  `recipes.Recipes`; the sync service stamps `recipe.Owner = accountID` before inserting into
+  the database.
+
+All `Recipes` methods follow one scoping convention, so account-facing code can never accidentally
 touch another account's data:
 
 1. **Accessible scope — no postfix.** `List(owner)`, `Get(id, owner)`, `IDs(filter, owner)`,
-   `Random(owner)`, `Num(owner)`, `Picture`/`Pictures(id, owner)` return what the account can
-   see: its own private recipes plus all public recipes. For per-account providers (which hold
-   only one account's recipes) the accessible scope is everything the provider holds.
+   `Random(owner)`, `Num(owner)`, `Picture(id, name, owner)`/`Pictures(id, owner)` return what the
+   account can see: its own private recipes plus all public recipes.
    `Get`/`GetByOwner` return an invalid recipe when the id does not exist or is not accessible.
 2. **Owned-only scope — `ByOwner` postfix.** `ListByOwner(owner)`, `GetByOwner(id, owner)`,
    `NumByOwner(owner)`, `UpdateByOwner(id, owner, recipe)`, `RemoveByOwner(id, owner)`,
    `RemoveAllByOwner(owner)`, `AddPicture(pic, owner)` operate only on recipes owned by the
    account. Owner-guarded mutations return `ErrNotFoundOrNotOwned` when the recipe does not
    exist or belongs to someone else (never a different "not found" error — that would leak
-   existence across accounts).
+   existence across accounts). API handlers map both "missing" and "not owned" onto the same
+   404 (anti-enumeration).
 3. **Mutations exist only in owned-only form.** There is no unscoped `Update`/`Remove` on the
    interface. `Insert(recipe)` is the one exception: it creates a recipe and ownership comes
    from `recipe.Owner`.
 4. **The owner is always an explicit `models.AccID` parameter.** The interface must not resolve
    the account from request context — it is also used by the sync service and by tests.
-5. **Provider-wide accessors stay off the interface.** Methods that ignore accounts entirely
-   (e.g. `MongoRecipeDB`'s global `List()`, `GetByName`, `RemoveByName`) exist as concrete
-   methods for internal and test use only. Account-facing handlers must never call them.
-6. **Per-account providers fail closed.** `localRecipes`/`driveRecipes` record their own
-   `accountID` and stamp it as `Owner` on load. Scoped methods compare the passed owner against
-   it: on mismatch they return empty results (reads) or `ErrNotFoundOrNotOwned` (writes) and
-   log a warning, instead of serving data scoped to a different account.
+5. **Unscoped helpers stay off the interface.** Methods that ignore accounts entirely
+   (`MongoRecipeDB`'s concrete `Update`, `Remove`, `GetByName`, `RemoveByName`) exist as
+   concrete methods for internal and test use only. Account-facing handlers must never call
+   them.
 
 When adding a method to `Recipes`, first decide its scope (accessible vs. owned-only) and
-name it accordingly; update this convention only consciously.
+name it accordingly; update this convention only consciously. Source providers only ever
+implement `SourceRecipes` — do not add owner-aware methods to them.
 
 ## Design Documents
 

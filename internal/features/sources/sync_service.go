@@ -200,7 +200,7 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 			if pic == nil {
 				continue
 			}
-			if err := s.recipeService.AddPicture(pic); err != nil {
+			if err := s.recipeService.AddPicture(pic, accountID); err != nil {
 				log.WithError(err).Error("Could not synchronize a picture to the db")
 			}
 		}

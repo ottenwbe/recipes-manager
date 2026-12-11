@@ -90,7 +90,7 @@ var _ = Describe("recipesAPI", func() {
 			createRandomRecipes(5, recipes)
 			expectedID := createAndPersistDefaultRecipe(recipes)
 			defer func() { // delete recently created recipe
-				recipes.Remove(expectedID)
+				recipes.RemoveByOwner(expectedID, nilOwner)
 			}()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?name=retrieve")
@@ -109,7 +109,7 @@ var _ = Describe("recipesAPI", func() {
 			createRandomRecipes(5, recipes)
 			expectedID := createAndPersistDefaultRecipe(recipes)
 			defer func() { // delete recently created recipe
-				recipes.Remove(expectedID)
+				recipes.RemoveByOwner(expectedID, nilOwner)
 			}()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=details")
@@ -128,11 +128,11 @@ var _ = Describe("recipesAPI", func() {
 			createRandomRecipes(5, recipes) //add noise
 			expectedID1 := createAndPersistNewRecipe("search", "none", models.Ingredients{Name: "hi"}, recipes)
 			defer func() { // delete recently created recipe
-				recipes.Remove(expectedID1)
+				recipes.RemoveByOwner(expectedID1, nilOwner)
 			}()
 			expectedID2 := createAndPersistNewRecipe("none", "find", models.Ingredients{Name: "hi"}, recipes)
 			defer func() { // delete recently created recipe
-				recipes.Remove(expectedID2)
+				recipes.RemoveByOwner(expectedID2, nilOwner)
 			}()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=find&name=search")
@@ -152,7 +152,7 @@ var _ = Describe("recipesAPI", func() {
 			createRandomRecipes(5, recipes) //add noise
 			expectedID := createAndPersistNewRecipe("search", "test", models.Ingredients{Name: "hi"}, recipes)
 			defer func() { // delete recently created recipe
-				recipes.Remove(expectedID)
+				recipes.RemoveByOwner(expectedID, nilOwner)
 			}()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=find")
@@ -205,20 +205,20 @@ var _ = Describe("recipesAPI", func() {
 		It("returns all pictures of a persisted recipe", func() {
 			id := createAndPersistDefaultRecipe(recipes)
 			defer func() { // delete recently created recipe
-				recipes.Remove(id)
+				recipes.RemoveByOwner(id, nilOwner)
 			}()
 
 			err := recipes.AddPicture(&models.RecipePicture{
 				ID:      id,
 				Name:    "testRecipePic1",
 				Picture: "thisisabas64picture",
-			})
+			}, nilOwner)
 			Expect(err).ToNot(HaveOccurred())
 			err = recipes.AddPicture(&models.RecipePicture{
 				ID:      id,
 				Name:    "testRecipePic2",
 				Picture: "thisisabas64picture2",
-			})
+			}, nilOwner)
 			Expect(err).ToNot(HaveOccurred())
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + id.String() + "/pictures")
@@ -303,6 +303,17 @@ var _ = Describe("recipesAPI", func() {
 			Expect(resp.StatusCode).To(Equal(200))
 			Expect(string(result)).To(Equal("0"))
 		})
+
+		It("requires authentication", func() {
+			// the endpoint counts the recipes accessible to the account, so
+			// it is only available to authenticated callers
+			config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, false)
+
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-count")
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(resp.StatusCode).To(Equal(401))
+		})
 	})
 
 	Context("Posting Recipes", func() {
@@ -327,7 +338,7 @@ var _ = Describe("recipesAPI", func() {
 			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
 			Expect(err).ToNot(HaveOccurred())
 
-			retrievedRecipe, err := recipes.GetByName(POSTTEST)
+			retrievedRecipe, err := recipes.(*MongoRecipeDB).GetByName(POSTTEST)
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(201))
@@ -369,13 +380,13 @@ var _ = Describe("recipesAPI", func() {
 			// post updated recipe
 			client := &http.Client{}
 			recipeJSON, _ = json.Marshal(recipe)
-			retrievedRecipe, _ := recipes.GetByName(POSTTEST)
+			retrievedRecipe, _ := recipes.(*MongoRecipeDB).GetByName(POSTTEST)
 			request, _ := http.NewRequest(http.MethodPut, apiBaseURL()+"/api/v1/recipes/"+retrievedRecipe.ID.String(), bytes.NewBuffer(recipeJSON))
 			request.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(request)
 			Expect(err).ToNot(HaveOccurred())
 
-			retrievedRecipe, err = recipes.GetByName(POSTTEST)
+			retrievedRecipe, err = recipes.(*MongoRecipeDB).GetByName(POSTTEST)
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(204))

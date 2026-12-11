@@ -102,8 +102,8 @@ var _ = Describe("recipe ownership", func() {
 		})
 
 		AfterEach(func() {
-			_ = recipeDB.Remove(recipeA.ID)
-			_ = recipeDB.Remove(recipeB.ID)
+			_ = recipeDB.RemoveByOwner(recipeA.ID, ownerA)
+			_ = recipeDB.RemoveByOwner(recipeB.ID, ownerB)
 			_ = coreDB.Close()
 		})
 
@@ -116,7 +116,7 @@ var _ = Describe("recipe ownership", func() {
 		})
 
 		It("IDs filters by owner", func() {
-			result := recipeDB.IDs(&models.RecipeSearchFilter{Owner: ownerB})
+			result := recipeDB.IDs(&models.RecipeSearchFilter{Owner: ownerB}, ownerB)
 
 			Expect(result.Recipes).To(ConsistOf(recipeB.ID.String()))
 		})
@@ -129,7 +129,7 @@ var _ = Describe("recipe ownership", func() {
 			err := recipeDB.UpdateByOwner(recipeA.ID, ownerB, update)
 
 			Expect(err).To(MatchError(ErrNotFoundOrNotOwned))
-			Expect(recipeDB.Get(recipeA.ID).Name).To(Equal("ownership-db-a"))
+			Expect(recipeDB.Get(recipeA.ID, ownerA).Name).To(Equal("ownership-db-a"))
 		})
 
 		It("UpdateByOwner updates the recipe for the owner", func() {
@@ -138,19 +138,19 @@ var _ = Describe("recipe ownership", func() {
 			update.Owner = ownerA
 
 			Expect(recipeDB.UpdateByOwner(recipeA.ID, ownerA, update)).To(Succeed())
-			Expect(recipeDB.Get(recipeA.ID).Name).To(Equal("renamed-by-owner"))
+			Expect(recipeDB.Get(recipeA.ID, ownerA).Name).To(Equal("renamed-by-owner"))
 		})
 
 		It("RemoveByOwner rejects a different owner atomically and keeps the recipe", func() {
 			err := recipeDB.RemoveByOwner(recipeA.ID, ownerB)
 
 			Expect(err).To(MatchError(ErrNotFoundOrNotOwned))
-			Expect(recipeDB.Get(recipeA.ID).ID).ToNot(Equal(models.InvalidRecipeID()))
+			Expect(recipeDB.Get(recipeA.ID, ownerA).ID).ToNot(Equal(models.InvalidRecipeID()))
 		})
 
 		It("RemoveByOwner deletes the recipe for the owner", func() {
 			Expect(recipeDB.RemoveByOwner(recipeB.ID, ownerB)).To(Succeed())
-			Expect(recipeDB.Get(recipeB.ID).ID).To(Equal(models.InvalidRecipeID()))
+			Expect(recipeDB.Get(recipeB.ID, ownerB).ID).To(Equal(models.InvalidRecipeID()))
 			// cleanup for AfterEach is a no-op now for recipeB
 			recipeB.ID = models.NewRecipeID()
 		})
@@ -203,10 +203,10 @@ var _ = Describe("recipe ownership", func() {
 			Expect(json.Unmarshal(rec.Body.Bytes(), &created)).To(Succeed())
 			Expect(created.Owner).To(Equal(ownerA.ID))
 
-			stored := recipeDB.Get(created.ID)
+			stored := recipeDB.Get(created.ID, ownerA.ID)
 			Expect(stored.ID).ToNot(Equal(models.InvalidRecipeID()))
 			Expect(stored.Owner).To(Equal(ownerA.ID))
-			_ = recipeDB.Remove(created.ID)
+			_ = recipeDB.RemoveByOwner(created.ID, ownerA.ID)
 		})
 
 		It("POST returns 401 when no account is authenticated", func() {
@@ -239,21 +239,21 @@ var _ = Describe("recipe ownership", func() {
 			var created models.Recipe
 			Expect(json.Unmarshal(rec.Body.Bytes(), &created)).To(Succeed())
 			Expect(created.Owner).To(Equal(models.AccID(uuid.Nil)))
-			_ = recipeDB.Remove(created.ID)
+			_ = recipeDB.RemoveByOwner(created.ID, models.AccID(uuid.Nil))
 		})
 
-		It("PUT returns 403 for a non-owner", func() {
+		It("PUT returns 404 for a non-owner (uniform, anti-enumeration)", func() {
 			recipe := models.NewRecipe(models.NewRecipeID())
 			recipe.Name = "owned-by-a"
 			recipe.Owner = ownerA.ID
 			Expect(recipeDB.Insert(recipe)).To(Succeed())
-			defer func() { _ = recipeDB.Remove(recipe.ID) }()
+			defer func() { _ = recipeDB.RemoveByOwner(recipe.ID, ownerA.ID) }()
 
 			handler := newAPIHandler(withAccount(ownerB))
 			body, _ := json.Marshal(models.Recipe{Name: "hijacked", Servings: 1})
 			rec := doRequest(handler, http.MethodPut, "/api/v1/recipes/"+recipe.ID.String(), body)
 
-			Expect(rec.Code).To(Equal(http.StatusForbidden))
+			Expect(rec.Code).To(Equal(http.StatusNotFound))
 		})
 
 		It("PUT succeeds for the owner and keeps the owner unchanged", func() {
@@ -261,19 +261,19 @@ var _ = Describe("recipe ownership", func() {
 			recipe.Name = "owned-by-a"
 			recipe.Owner = ownerA.ID
 			Expect(recipeDB.Insert(recipe)).To(Succeed())
-			defer func() { _ = recipeDB.Remove(recipe.ID) }()
+			defer func() { _ = recipeDB.RemoveByOwner(recipe.ID, ownerA.ID) }()
 
 			handler := newAPIHandler(withAccount(ownerA))
 			body, _ := json.Marshal(models.Recipe{Name: "renamed", Owner: ownerB.ID, Servings: 1}) // client tries to change the owner
 			rec := doRequest(handler, http.MethodPut, "/api/v1/recipes/"+recipe.ID.String(), body)
 
 			Expect(rec.Code).To(Equal(http.StatusNoContent))
-			stored := recipeDB.Get(recipe.ID)
+			stored := recipeDB.Get(recipe.ID, ownerA.ID)
 			Expect(stored.Name).To(Equal("renamed"))
 			Expect(stored.Owner).To(Equal(ownerA.ID))
 		})
 
-		It("DELETE returns 403 for a non-owner and 204 for the owner", func() {
+		It("DELETE returns 404 for a non-owner and 204 for the owner", func() {
 			recipe := models.NewRecipe(models.NewRecipeID())
 			recipe.Name = "owned-by-a"
 			recipe.Owner = ownerA.ID
@@ -281,13 +281,13 @@ var _ = Describe("recipe ownership", func() {
 
 			nonOwnerHandler := newAPIHandler(withAccount(ownerB))
 			rec := doRequest(nonOwnerHandler, http.MethodDelete, "/api/v1/recipes/"+recipe.ID.String(), nil)
-			Expect(rec.Code).To(Equal(http.StatusForbidden))
-			Expect(recipeDB.Get(recipe.ID).ID).ToNot(Equal(models.InvalidRecipeID()))
+			Expect(rec.Code).To(Equal(http.StatusNotFound))
+			Expect(recipeDB.Get(recipe.ID, ownerA.ID).ID).ToNot(Equal(models.InvalidRecipeID()))
 
 			ownerHandler := newAPIHandler(withAccount(ownerA))
 			rec = doRequest(ownerHandler, http.MethodDelete, "/api/v1/recipes/"+recipe.ID.String(), nil)
 			Expect(rec.Code).To(Equal(http.StatusNoContent))
-			Expect(recipeDB.Get(recipe.ID).ID).To(Equal(models.InvalidRecipeID()))
+			Expect(recipeDB.Get(recipe.ID, ownerA.ID).ID).To(Equal(models.InvalidRecipeID()))
 		})
 
 		It("GET /recipes/me returns only the recipes of the authenticated account", func() {
@@ -300,8 +300,8 @@ var _ = Describe("recipe ownership", func() {
 			Expect(recipeDB.Insert(recipeA)).To(Succeed())
 			Expect(recipeDB.Insert(recipeB)).To(Succeed())
 			defer func() {
-				_ = recipeDB.Remove(recipeA.ID)
-				_ = recipeDB.Remove(recipeB.ID)
+				_ = recipeDB.RemoveByOwner(recipeA.ID, ownerA.ID)
+				_ = recipeDB.RemoveByOwner(recipeB.ID, ownerB.ID)
 			}()
 
 			handler := newAPIHandler(withAccount(ownerA))

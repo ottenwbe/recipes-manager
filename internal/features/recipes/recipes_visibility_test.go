@@ -74,91 +74,81 @@ var _ = Describe("recipe visibility", func() {
 			_ = coreDB.Close()
 		})
 
-		It("ListAccessible shows non-private recipes of everyone plus the owner's private recipes", func() {
-			accessibleForA := recipeDB.ListAccessible(ownerA)
+		It("List shows non-private recipes of everyone plus the owner's private recipes", func() {
+			accessibleForA := recipeDB.List(ownerA)
 			Expect(visibleIDs(accessibleForA)).To(ConsistOf(
 				pubA.ID.String(), privA.ID.String(), pubB.ID.String(), legacy.ID.String(),
 			))
 			// another user's private recipe stays hidden
 			Expect(visibleIDs(accessibleForA)).ToNot(ContainElement(privB.ID.String()))
 
-			accessibleForC := recipeDB.ListAccessible(ownerC)
+			accessibleForC := recipeDB.List(ownerC)
 			Expect(visibleIDs(accessibleForC)).To(ConsistOf(
 				pubA.ID.String(), pubB.ID.String(), legacy.ID.String(),
 			))
 			Expect(visibleIDs(accessibleForC)).ToNot(ContainElement(privA.ID.String()))
 		})
 
-		It("ListPublic shows all non-private recipes regardless of owner", func() {
-			public := recipeDB.ListPublic()
-			Expect(visibleIDs(public)).To(ConsistOf(
-				pubA.ID.String(), pubB.ID.String(), legacy.ID.String(),
-			))
-		})
-
 		It("treats a legacy recipe without a visibility value as public", func() {
-			fetched := recipeDB.Get(legacy.ID)
-			Expect(fetched).ToNot(BeNil())
+			// a stranger can fetch it because it is effectively public
+			fetched := recipeDB.Get(legacy.ID, ownerC)
+			Expect(fetched).NotTo(BeNil())
 			Expect(fetched.ID).To(Equal(legacy.ID))
 
-			public := recipeDB.ListPublic()
-			Expect(visibleIDs(public)).To(ContainElement(legacy.ID.String()))
-
-			// a stranger can see it because it is effectively public
-			accessible := recipeDB.ListAccessible(ownerC)
+			accessible := recipeDB.List(ownerC)
 			Expect(visibleIDs(accessible)).To(ContainElement(legacy.ID.String()))
 		})
 
-		It("IDsAccessible returns only the IDs accessible to the given user", func() {
-			result := recipeDB.IDsAccessible(&models.RecipeSearchFilter{}, ownerA)
+		It("IDs returns only the IDs accessible to the given user", func() {
+			result := recipeDB.IDs(&models.RecipeSearchFilter{}, ownerA)
 			Expect(result.Recipes).To(ConsistOf(
 				pubA.ID.String(), privA.ID.String(), pubB.ID.String(), legacy.ID.String(),
 			))
 
-			strangerResult := recipeDB.IDsAccessible(&models.RecipeSearchFilter{}, ownerC)
+			strangerResult := recipeDB.IDs(&models.RecipeSearchFilter{}, ownerC)
 			Expect(strangerResult.Recipes).To(ConsistOf(
 				pubA.ID.String(), pubB.ID.String(), legacy.ID.String(),
 			))
 		})
 
-		It("IDsAccessible honors the owner filter combined with visibility", func() {
+		It("IDs honors the owner filter combined with visibility", func() {
 			// owner filter matches the querying user: all of the owner's recipes
-			result := recipeDB.IDsAccessible(&models.RecipeSearchFilter{Owner: ownerA}, ownerA)
+			result := recipeDB.IDs(&models.RecipeSearchFilter{Owner: ownerA}, ownerA)
 			Expect(result.Recipes).To(ConsistOf(
 				pubA.ID.String(), privA.ID.String(),
 			))
 
 			// owner filter for someone else: only the public/legacy ones
-			otherResult := recipeDB.IDsAccessible(&models.RecipeSearchFilter{Owner: ownerB}, ownerC)
+			otherResult := recipeDB.IDs(&models.RecipeSearchFilter{Owner: ownerB}, ownerC)
 			Expect(otherResult.Recipes).To(ConsistOf(
 				pubB.ID.String(), legacy.ID.String(),
 			))
 		})
 
-		It("RandomAccessible only returns recipes accessible to the user", func() {
+		It("Random only returns recipes accessible to the user", func() {
 			accessibleForA := map[string]bool{
 				pubA.ID.String():   true,
 				privA.ID.String():  true,
 				pubB.ID.String():   true,
 				legacy.ID.String(): true,
 			}
-			recipe := recipeDB.RandomAccessible(ownerA)
+			recipe := recipeDB.Random(ownerA)
 			Expect(recipe.ID).ToNot(Equal(models.InvalidRecipeID()))
 			Expect(accessibleForA[recipe.ID.String()]).To(BeTrue())
 		})
 
-		It("RandomAccessible returns an invalid recipe when nothing is accessible", func() {
+		It("Random returns an invalid recipe when nothing is accessible", func() {
 			// remove everything public/legacy so only other users' private recipes remain
-			Expect(recipeDB.Remove(pubA.ID)).To(Succeed())
-			Expect(recipeDB.Remove(pubB.ID)).To(Succeed())
-			Expect(recipeDB.Remove(legacy.ID)).To(Succeed())
+			Expect(recipeDB.RemoveByOwner(pubA.ID, ownerA)).To(Succeed())
+			Expect(recipeDB.RemoveByOwner(pubB.ID, ownerB)).To(Succeed())
+			Expect(recipeDB.RemoveByOwner(legacy.ID, ownerB)).To(Succeed())
 
-			recipe := recipeDB.RandomAccessible(ownerC)
+			recipe := recipeDB.Random(ownerC)
 			Expect(recipe.ID).To(Equal(models.InvalidRecipeID()))
 		})
 	})
 
-	Context("DeleteRecipesByOwner", func() {
+	Context("RemoveAllByOwner", func() {
 		var (
 			coreDB   db.DB
 			recipeDB RecipeDB
@@ -204,19 +194,19 @@ var _ = Describe("recipe visibility", func() {
 		})
 
 		It("deletes all recipes of the owner and keeps other owners' recipes", func() {
-			Expect(recipeDB.DeleteRecipesByOwner(ownerA)).To(Succeed())
+			Expect(recipeDB.RemoveAllByOwner(ownerA)).To(Succeed())
 
-			Expect(recipeDB.Get(recipeA1.ID).ID).To(Equal(models.InvalidRecipeID()))
-			Expect(recipeDB.Get(recipeA2.ID).ID).To(Equal(models.InvalidRecipeID()))
-			Expect(recipeDB.Get(recipeB.ID).ID).To(Equal(recipeB.ID))
+			Expect(recipeDB.Get(recipeA1.ID, ownerA).ID).To(Equal(models.InvalidRecipeID()))
+			Expect(recipeDB.Get(recipeA2.ID, ownerA).ID).To(Equal(models.InvalidRecipeID()))
+			Expect(recipeDB.Get(recipeB.ID, ownerB).ID).To(Equal(recipeB.ID))
 		})
 
 		It("succeeds without error for an owner without recipes", func() {
-			Expect(recipeDB.DeleteRecipesByOwner(models.AccID(uuid.New()))).To(Succeed())
+			Expect(recipeDB.RemoveAllByOwner(models.AccID(uuid.New()))).To(Succeed())
 
 			// nothing changed
-			Expect(recipeDB.Get(recipeA1.ID).ID).To(Equal(recipeA1.ID))
-			Expect(recipeDB.Get(recipeB.ID).ID).To(Equal(recipeB.ID))
+			Expect(recipeDB.Get(recipeA1.ID, ownerA).ID).To(Equal(recipeA1.ID))
+			Expect(recipeDB.Get(recipeB.ID, ownerB).ID).To(Equal(recipeB.ID))
 		})
 	})
 })

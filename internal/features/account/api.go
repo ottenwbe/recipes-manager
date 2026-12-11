@@ -93,7 +93,7 @@ type AuthStatusResponse struct {
 
 // RecipeRepository interface for cascading account deletion
 type RecipeDeleter interface {
-	DeleteRecipesByOwner(ownerID models.AccID) error
+	RemoveAllByOwner(ownerID models.AccID) error
 }
 
 // AuthKeyCloakAPI for authorization
@@ -597,7 +597,7 @@ func (a *AuthKeyCloakAPI) handleDeleteAccount() func(c *server.APICallContext) {
 
 		// Delete all recipes owned by this account
 		if a.recipeDeleter != nil {
-			if err := a.recipeDeleter.DeleteRecipesByOwner(acc.ID); err != nil {
+			if err := a.recipeDeleter.RemoveAllByOwner(acc.ID); err != nil {
 				log.WithError(err).Errorf("Failed to delete recipes for account %s", acc.ID)
 				// Continue with account deletion even if recipe deletion fails
 			}

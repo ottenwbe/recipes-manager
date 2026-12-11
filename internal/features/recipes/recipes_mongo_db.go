@@ -58,28 +58,6 @@ func (m *MongoRecipeDB) Clear() {
 	}
 }
 
-// List all recipes from the db
-func (m *MongoRecipeDB) List() (recipes []*models.Recipe) {
-
-	collection := m.getRecipesCollection()
-
-	recipes = make([]*models.Recipe, 0)
-	c, cancel := createContext()
-	defer cancel()
-	cursor, err := collection.Find(c, bson.M{})
-	if err != nil {
-		log.WithError(err).Info("Error while finding recipe in MongoDB")
-		return
-	}
-	defer func() { _ = cursor.Close(c) }()
-	err = cursor.All(c, &recipes)
-	if err != nil {
-		log.WithError(err).Info("Error while finding recipe in MongoDB")
-		return
-	}
-	return
-}
-
 // ListByOwner returns all recipes owned by the given account
 func (m *MongoRecipeDB) ListByOwner(owner models.AccID) (recipes []*models.Recipe) {
 
@@ -102,10 +80,10 @@ func (m *MongoRecipeDB) ListByOwner(owner models.AccID) (recipes []*models.Recip
 	return
 }
 
-// ListAccessible returns all recipes accessible to the given user:
+// List returns all recipes accessible to the given account:
 // - All PUBLIC recipes from all users
-// - All PRIVATE recipes owned by the user
-func (m *MongoRecipeDB) ListAccessible(owner models.AccID) (recipes []*models.Recipe) {
+// - All PRIVATE recipes owned by the account
+func (m *MongoRecipeDB) List(owner models.AccID) (recipes []*models.Recipe) {
 	collection := m.getRecipesCollection()
 
 	recipes = make([]*models.Recipe, 0)
@@ -136,41 +114,38 @@ func (m *MongoRecipeDB) ListAccessible(owner models.AccID) (recipes []*models.Re
 	return
 }
 
-// ListPublic returns all PUBLIC recipes (regardless of owner)
-func (m *MongoRecipeDB) ListPublic() (recipes []*models.Recipe) {
+// Num returns the number of recipes accessible to the given account
+func (m *MongoRecipeDB) Num(owner models.AccID) int64 {
+
 	collection := m.getRecipesCollection()
 
-	recipes = make([]*models.Recipe, 0)
 	c, cancel := createContext()
 	defer cancel()
-
-	// "Public" means not private (also covers missing/legacy visibility values)
-	query := bson.M{"visibility": bson.M{"$ne": models.VisibilityPrivate}}
-
-	cursor, err := collection.Find(c, query)
-	if err != nil {
-		log.WithError(err).Info("Error while finding public recipes in MongoDB")
-		return
+	// accessible = NOT private OR owned by the account
+	query := bson.M{
+		"$or": []bson.M{
+			{"visibility": bson.M{"$ne": models.VisibilityPrivate}},
+			{"owner": owner},
+		},
 	}
-	defer func() { _ = cursor.Close(c) }()
-	err = cursor.All(c, &recipes)
+	num, err := collection.CountDocuments(c, query)
 	if err != nil {
-		log.WithError(err).Info("Error while finding public recipes in MongoDB")
-		return
+		log.WithError(err).Info("Error while counting accessible recipes in MongoDB")
 	}
-	return
+
+	return num
 }
 
-// Num counts the number of recipes in the db
-func (m *MongoRecipeDB) Num() int64 {
+// NumByOwner returns the number of recipes owned by the given account
+func (m *MongoRecipeDB) NumByOwner(owner models.AccID) int64 {
 
 	collection := m.getRecipesCollection()
 
 	c, cancel := createContext()
 	defer cancel()
-	num, err := collection.CountDocuments(c, bson.M{})
+	num, err := collection.CountDocuments(c, bson.M{"owner": owner})
 	if err != nil {
-		log.WithError(err).Info("Error while counting recipes in MongoDB")
+		log.WithError(err).Info("Error while counting recipes by owner in MongoDB")
 	}
 
 	return num
@@ -217,50 +192,9 @@ func RecipeToBsonM(searchQuery *models.RecipeSearchFilter) bson.M {
 	return query
 }
 
-// IDs lists all ids of all recipes
-func (m *MongoRecipeDB) IDs(searchQuery *models.RecipeSearchFilter) models.RecipeList {
-
-	collection := m.getRecipesCollection()
-
-	recipes := make([]*models.Recipe, 0)
-	result := make([]string, 0)
-
-	dbSearch := RecipeToBsonM(searchQuery)
-
-	findOptions := options.Find()
-	findOptions.SetProjection(bson.M{"id": 1}) // only get id field
-
-	bsonS, _ := json.Marshal(dbSearch)
-	log.WithField("json", string(bsonS)).Debug("Query for IDs")
-
-	c, cancel := createContext()
-	defer cancel()
-	cursor, err := collection.Find(c, dbSearch, findOptions)
-	if err != nil {
-		log.WithError(err).Info("Error while finding recipe")
-	}
-	defer func() {
-		closeErr := cursor.Close(c)
-		if closeErr != nil {
-			log.WithError(closeErr).Info("Error while closing cursor")
-		}
-	}()
-	err = cursor.All(c, &recipes)
-	if err != nil {
-		log.WithError(err).Info("Error while finding recipe")
-	}
-
-	log.Debugf("Found %v recipes", len(recipes))
-
-	for _, recipe := range recipes {
-		result = append(result, recipe.ID.String())
-	}
-
-	return models.RecipeList{Recipes: result}
-}
-
-// IDsAccessible returns recipe IDs accessible to the given user (public + user's private recipes)
-func (m *MongoRecipeDB) IDsAccessible(searchQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
+// IDs returns the IDs of all recipes accessible to the given account
+// (public + the account's private recipes) that match the filter query
+func (m *MongoRecipeDB) IDs(searchQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
 	collection := m.getRecipesCollection()
 
 	recipes := make([]*models.Recipe, 0)
@@ -313,15 +247,24 @@ func (m *MongoRecipeDB) IDsAccessible(searchQuery *models.RecipeSearchFilter, ow
 	return models.RecipeList{Recipes: result}
 }
 
-// Get a recipe by ID
-func (m *MongoRecipeDB) Get(id models.RecipeID) *models.Recipe {
+// Get returns the recipe with the given ID if it is accessible to the given
+// account (owned or public), an invalid recipe otherwise
+func (m *MongoRecipeDB) Get(id models.RecipeID, owner models.AccID) *models.Recipe {
 
 	collection := m.getRecipesCollection()
 
 	recipe := models.NewInvalidRecipe()
 	c, cancel := createContext()
 	defer cancel()
-	result := collection.FindOne(c, bson.M{"id": id})
+	// accessible = NOT private OR owned by the account; "not private" also
+	// covers missing/legacy visibility values
+	result := collection.FindOne(c, bson.M{
+		"id": id,
+		"$or": []bson.M{
+			{"visibility": bson.M{"$ne": models.VisibilityPrivate}},
+			{"owner": owner},
+		},
+	})
 
 	err := result.Decode(recipe)
 	if err != nil {
@@ -331,8 +274,38 @@ func (m *MongoRecipeDB) Get(id models.RecipeID) *models.Recipe {
 	return recipe
 }
 
-// Pictures returns all pictures for a given recipe
-func (m *MongoRecipeDB) Pictures(id models.RecipeID) map[string]*models.RecipePicture {
+// GetByOwner returns the recipe with the given ID if it is owned by the given
+// account, an invalid recipe otherwise
+func (m *MongoRecipeDB) GetByOwner(id models.RecipeID, owner models.AccID) *models.Recipe {
+
+	collection := m.getRecipesCollection()
+
+	recipe := models.NewInvalidRecipe()
+	c, cancel := createContext()
+	defer cancel()
+	result := collection.FindOne(c, bson.M{"id": id, "owner": owner})
+
+	err := result.Decode(recipe)
+	if err != nil {
+		log.WithError(err).Info("Error while finding recipe by owner")
+	}
+
+	return recipe
+}
+
+// Pictures returns all pictures of the recipe if the recipe is accessible to
+// the given account, an empty map otherwise
+func (m *MongoRecipeDB) Pictures(id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
+	recipe := m.Get(id, owner)
+	if recipe.ID == models.InvalidRecipeID() {
+		return make(map[string]*models.RecipePicture, 0)
+	}
+	return m.picturesOf(id)
+}
+
+// picturesOf returns all pictures for a given recipe (unscoped; the caller
+// must have established access to the recipe)
+func (m *MongoRecipeDB) picturesOf(id models.RecipeID) map[string]*models.RecipePicture {
 
 	collection := m.getPictureCollection()
 
@@ -372,8 +345,19 @@ func (m *MongoRecipeDB) Remove(id models.RecipeID) error {
 	return err
 }
 
-// Picture returns a specific picture with a specific name for a specific recipe
-func (m *MongoRecipeDB) Picture(id models.RecipeID, name string) *models.RecipePicture {
+// Picture returns the picture with the given name of the recipe if the recipe
+// is accessible to the given account, an invalid picture otherwise
+func (m *MongoRecipeDB) Picture(id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
+	recipe := m.Get(id, owner)
+	if recipe.ID == models.InvalidRecipeID() {
+		return models.NewInvalidRecipePicture()
+	}
+	return m.pictureOf(id, name)
+}
+
+// pictureOf returns a specific picture with a specific name for a specific
+// recipe (unscoped; the caller must have established access to the recipe)
+func (m *MongoRecipeDB) pictureOf(id models.RecipeID, name string) *models.RecipePicture {
 
 	collection := m.getPictureCollection()
 
@@ -390,14 +374,15 @@ func (m *MongoRecipeDB) Picture(id models.RecipeID, name string) *models.RecipeP
 	return recipePicture
 }
 
-// AddPicture to the database
-func (m *MongoRecipeDB) AddPicture(pic *models.RecipePicture) error {
+// AddPicture stores a picture for its recipe, but only if that recipe is
+// owned by the given account; returns ErrNotFoundOrNotOwned otherwise
+func (m *MongoRecipeDB) AddPicture(pic *models.RecipePicture, owner models.AccID) error {
 
 	collection := m.getPictureCollection()
 
-	recipe := m.Get(pic.ID)
+	recipe := m.GetByOwner(pic.ID, owner)
 	if recipe.ID == models.InvalidRecipeID() {
-		return errors.New("could not find recipe")
+		return ErrNotFoundOrNotOwned
 	}
 
 	recipe.PictureLink = UniqueSlice(append(recipe.PictureLink, pic.Name))
@@ -419,32 +404,10 @@ func (m *MongoRecipeDB) AddPicture(pic *models.RecipePicture) error {
 	return nil
 }
 
-// Random picture will be returned
-func (m *MongoRecipeDB) Random() *models.Recipe {
-
-	collection := m.getRecipesCollection()
-
-	c, cancel := createContext()
-	defer cancel()
-	cursor, err := collection.Aggregate(c, []bson.M{{"$sample": bson.M{"size": 1}}})
-	if err != nil {
-		log.WithError(err).Info("Error while finding recipe in MongoDB")
-		return models.NewInvalidRecipe()
-	}
-	defer func() { _ = cursor.Close(c) }()
-
-	recipes := make([]*models.Recipe, 0)
-	err = cursor.All(c, &recipes)
-	if err != nil || len(recipes) == 0 {
-		log.WithError(err).Info("Error while converting recipe from MongoDB")
-		return models.NewInvalidRecipe()
-	}
-
-	return recipes[0]
-}
-
-// RandomAccessible returns a random recipe accessible to the given user (public + user's private recipes)
-func (m *MongoRecipeDB) RandomAccessible(owner models.AccID) *models.Recipe {
+// Random returns a random recipe accessible to the given account
+// (public + the account's private recipes), or an invalid recipe if there
+// are none
+func (m *MongoRecipeDB) Random(owner models.AccID) *models.Recipe {
 	collection := m.getRecipesCollection()
 
 	// Query: accessible = NOT private OR owned by the user.
@@ -539,9 +502,9 @@ func (m *MongoRecipeDB) RemoveByOwner(id models.RecipeID, owner models.AccID) er
 	return nil
 }
 
-// DeleteRecipesByOwner deletes all recipes owned by the given account.
+// RemoveAllByOwner deletes all recipes owned by the given account.
 // This is used for cascading deletion when an account is deleted.
-func (m *MongoRecipeDB) DeleteRecipesByOwner(owner models.AccID) error {
+func (m *MongoRecipeDB) RemoveAllByOwner(owner models.AccID) error {
 	collection := m.getRecipesCollection()
 
 	c, cancel := createContext()
