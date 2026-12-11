@@ -367,6 +367,17 @@ func (a *AccountSourceAPI) triggerSync(c *server.APICallContext) {
 		return
 	}
 
+	// Make sure the source client is registered: the sync service resolves
+	// clients via the in-memory registry, which is empty after a restart
+	if err := a.accountSourceService.EnsureSourceClient(acc.ID, sourceID); err != nil {
+		log.WithError(err).WithFields(log.Fields{
+			"accountID": acc.ID,
+			"sourceID":  sourceID,
+		}).Error("Failed to prepare source for sync")
+		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to prepare source for sync: " + err.Error()})
+		return
+	}
+
 	// Trigger sync asynchronously
 	go func() {
 		if err := a.syncService.SyncAccountSource(acc.ID, sourceID); err != nil {
@@ -439,6 +450,17 @@ func (a *AccountSourceAPI) importFromAccountSource(c *server.APICallContext) {
 	sourceID := c.Param("sourceId")
 	if sourceID == "" {
 		c.JSON(http.StatusBadRequest, server.H{"error": "source ID is required"})
+		return
+	}
+
+	// Make sure the source client is registered: the sync service resolves
+	// clients via the in-memory registry, which is empty after a restart
+	if err := a.accountSourceService.EnsureSourceClient(acc.ID, sourceID); err != nil {
+		log.WithError(err).WithFields(log.Fields{
+			"accountID": acc.ID,
+			"sourceID":  sourceID,
+		}).Error("Failed to prepare source for import")
+		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to prepare source for import: " + err.Error()})
 		return
 	}
 

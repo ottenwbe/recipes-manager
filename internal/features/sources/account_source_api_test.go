@@ -188,6 +188,7 @@ type MockAccountSourceService struct {
 	CompleteOAuthFlowFunc       func(accountID models.AccID, sourceID string, code string) error
 	GetSyncStatusFunc           func(accountID models.AccID, sourceID string) (models.SourceSyncStatus, error)
 	TriggerSyncFunc             func(accountID models.AccID, sourceID string) error
+	EnsureSourceClientFunc      func(accountID models.AccID, sourceID string) error
 	ExportRecipesFunc           func(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error)
 	DeleteAllAccountSourcesFunc func(accountID models.AccID) error
 }
@@ -219,6 +220,9 @@ func NewMockAccountSourceService() *MockAccountSourceService {
 			return models.SyncStatusUnknown, nil
 		},
 		TriggerSyncFunc: func(accountID models.AccID, sourceID string) error {
+			return nil
+		},
+		EnsureSourceClientFunc: func(accountID models.AccID, sourceID string) error {
 			return nil
 		},
 		ExportRecipesFunc: func(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error) {
@@ -264,6 +268,10 @@ func (m *MockAccountSourceService) GetSyncStatus(accountID models.AccID, sourceI
 
 func (m *MockAccountSourceService) TriggerSync(accountID models.AccID, sourceID string) error {
 	return m.TriggerSyncFunc(accountID, sourceID)
+}
+
+func (m *MockAccountSourceService) EnsureSourceClient(accountID models.AccID, sourceID string) error {
+	return m.EnsureSourceClientFunc(accountID, sourceID)
 }
 
 func (m *MockAccountSourceService) ExportRecipes(accountID models.AccID, sourceID string, recipes []*models.Recipe) (int, error) {

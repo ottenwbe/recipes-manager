@@ -34,18 +34,25 @@ type SyncService struct {
 	syncRateLimiter *rateLimiter
 }
 
-// rateLimiter is a simple rate limiter for sync operations
+// rateLimiter is a simple rate limiter for sync operations: successful syncs
+// are limited to one per interval per key. Failed attempts do not consume the
+// full interval — they only trigger a short backoff, so a transient failure
+// does not block syncing for an hour.
 type rateLimiter struct {
-	mu       sync.Mutex
-	lastSync map[string]time.Time
-	interval time.Duration
+	mu             sync.Mutex
+	lastSuccess    map[string]time.Time
+	lastFailure    map[string]time.Time
+	interval       time.Duration
+	failureBackoff time.Duration
 }
 
 // newRateLimiter creates a new rate limiter
-func newRateLimiter(interval time.Duration) *rateLimiter {
+func newRateLimiter(interval, failureBackoff time.Duration) *rateLimiter {
 	return &rateLimiter{
-		lastSync: make(map[string]time.Time),
-		interval: interval,
+		lastSuccess:    make(map[string]time.Time),
+		lastFailure:    make(map[string]time.Time),
+		interval:       interval,
+		failureBackoff: failureBackoff,
 	}
 }
 
@@ -54,18 +61,28 @@ func (rl *rateLimiter) allow(key string) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	last, ok := rl.lastSync[key]
-	if !ok {
-		rl.lastSync[key] = time.Now()
-		return true
+	if last, ok := rl.lastSuccess[key]; ok && time.Since(last) < rl.interval {
+		return false
 	}
-
-	if time.Since(last) >= rl.interval {
-		rl.lastSync[key] = time.Now()
-		return true
+	if last, ok := rl.lastFailure[key]; ok && time.Since(last) < rl.failureBackoff {
+		return false
 	}
+	return true
+}
 
-	return false
+// recordSuccess marks a successful sync for the key
+func (rl *rateLimiter) recordSuccess(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	rl.lastSuccess[key] = time.Now()
+	delete(rl.lastFailure, key)
+}
+
+// recordFailure marks a failed sync attempt for the key
+func (rl *rateLimiter) recordFailure(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	rl.lastFailure[key] = time.Now()
 }
 
 // NewSyncService creates a new SyncService
@@ -79,7 +96,7 @@ func NewSyncService(
 		sourceService:     sourceService,
 		recipeService:     recipeService,
 		activeSyncs:       make(map[string]bool),
-		syncRateLimiter:   newRateLimiter(1 * time.Hour), // Max 1 sync per hour per account-source
+		syncRateLimiter:   newRateLimiter(1*time.Hour, 1*time.Minute), // Max 1 successful sync per hour per account-source; failures only back off briefly
 	}
 }
 
@@ -135,11 +152,13 @@ func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (in
 	// Perform the sync
 	count, err := s.syncFromSource(accountID, sourceID, accountSource)
 	if err != nil {
+		s.syncRateLimiter.recordFailure(key)
 		// Update status to error
 		_ = s.updateSyncStatus(accountID, sourceID, models.SyncStatusError)
 		return 0, err
 	}
 
+	s.syncRateLimiter.recordSuccess(key)
 	// Update status to synced
 	return count, s.updateSyncStatus(accountID, sourceID, models.SyncStatusSynced)
 }

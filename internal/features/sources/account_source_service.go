@@ -55,6 +55,14 @@ type AccountSourceService interface {
 	// TriggerSync triggers a sync for an account source
 	TriggerSync(accountID models.AccID, sourceID string) error
 
+	// EnsureSourceClient makes sure the source client for an account source is
+	// registered in the in-memory registry (resolved by SyncService via
+	// ClientByAccount). Provider state lost across restarts (e.g. the local
+	// source root directory) is re-derived from the persisted account source
+	// config. Sync/import handlers call this before delegating to the sync
+	// service; export re-derives its client on its own.
+	EnsureSourceClient(accountID models.AccID, sourceID string) error
+
 	// GetSyncStatus returns the current sync status
 	GetSyncStatus(accountID models.AccID, sourceID string) (models.SourceSyncStatus, error)
 }
@@ -406,36 +414,11 @@ func (s *DefaultAccountSourceService) TriggerSync(accountID models.AccID, source
 		return err
 	}
 
-	// Check which source type and ensure the client is registered
-	sid, err := SourceIDFromString(sourceID)
-	if err != nil {
-		return err
-	}
-
-	// Verify the source client is registered
-	_, err = s.sources.ClientByAccount(accountID, sid)
-	if err != nil {
-		// Try to register it if it's a known type
-		if accountSource.Type == models.LocalSource && s.localClient != nil {
-			// Re-establish the root from the persisted config (in-memory state
-			// is lost across restarts). SetRootDirectory resolves relative and
-			// legacy absolute paths against the account base directory.
-			s.localClient.SetRootDirectory(accountID, accountSource.Config["directory"])
-			if err := s.sources.AddForAccount(
-				NewAccountSourceDescription(sid, accountSource.Name, "1.0", accountID),
-				s.localClient, accountID,
-			); err != nil {
-				log.WithError(err).Error("Failed to register local client")
-			}
-		} else if accountSource.Type == models.GoogleDriveSource && s.driveClient != nil {
-			// Drive client should already be registered during OAuth flow
-			if err := s.sources.AddForAccount(
-				NewAccountSourceDescription(sid, accountSource.Name, s.driveClient.Version(), accountID),
-				s.driveClient, accountID,
-			); err != nil {
-				log.WithError(err).Error("Failed to register drive client")
-			}
-		}
+	// Ensure the client is registered in the in-memory registry (best effort:
+	// the simulation below resolves clients directly, but the real sync
+	// resolves them via the registry)
+	if err := s.EnsureSourceClient(accountID, sourceID); err != nil {
+		log.WithError(err).Warn("Could not ensure source client for sync")
 	}
 
 	// For now, just count the recipes to simulate sync
@@ -471,6 +454,64 @@ func (s *DefaultAccountSourceService) TriggerSync(accountID models.AccID, source
 	accountSource.LastSyncedAt = time.Now()
 
 	return s.repository.UpdateAccountSource(accountSource)
+}
+
+// EnsureSourceClient makes sure the source client for an account source is
+// registered in the in-memory registry (SyncService resolves clients via
+// ClientByAccount). Provider state lost across restarts — e.g. the local
+// source root directory — is re-derived from the persisted account source
+// config, so sync/import keep working after a backend restart.
+func (s *DefaultAccountSourceService) EnsureSourceClient(accountID models.AccID, sourceID string) error {
+	accountSource, err := s.repository.GetAccountSource(accountID, sourceID)
+	if err != nil {
+		return err
+	}
+	if accountSource == nil {
+		return errors.New("account source not found")
+	}
+
+	sid, err := SourceIDFromString(sourceID)
+	if err != nil {
+		return err
+	}
+
+	// Already registered?
+	if _, err := s.sources.ClientByAccount(accountID, sid); err == nil {
+		return nil
+	}
+
+	switch accountSource.Type {
+	case models.LocalSource:
+		if s.localClient == nil {
+			return errors.New("local source integration is disabled")
+		}
+		// Re-establish the root from the persisted config (in-memory state
+		// is lost across restarts). SetRootDirectory resolves relative and
+		// legacy absolute paths against the account base directory.
+		s.localClient.SetRootDirectory(accountID, accountSource.Config["directory"])
+		if err := s.sources.AddForAccount(
+			NewAccountSourceDescription(sid, accountSource.Name, "1.0", accountID),
+			s.localClient, accountID,
+		); err != nil {
+			log.WithError(err).Error("Failed to register local client")
+			return err
+		}
+	case models.GoogleDriveSource:
+		if s.driveClient == nil {
+			return errors.New("no drive client configured")
+		}
+		// Drive client should already be registered during OAuth flow
+		if err := s.sources.AddForAccount(
+			NewAccountSourceDescription(sid, accountSource.Name, s.driveClient.Version(), accountID),
+			s.driveClient, accountID,
+		); err != nil {
+			log.WithError(err).Error("Failed to register drive client")
+			return err
+		}
+	default:
+		return errors.New("unsupported source type: " + string(accountSource.Type))
+	}
+	return nil
 }
 
 // GetSyncStatus returns the current sync status
