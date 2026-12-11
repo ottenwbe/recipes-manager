@@ -143,4 +143,63 @@ var _ = Describe("LocalClient", func() {
 			Expect(jsonFiles).To(Equal(2))
 		})
 	})
+
+	Describe("cache freshness", func() {
+		It("sees recipes exported after the cache was already loaded", func() {
+			// Regression test: the directory listing used to be cached
+			// once (sync.Once) and never invalidated, so an export after
+			// the first read was invisible to subsequent imports.
+			c := NewLocalClient()
+			c.SetRootDirectory(accID, "")
+
+			// Load the (empty) cache first - this is what a sync or a
+			// source view does before any file was exported
+			Expect(c.RecipesForAccount(accID).Num()).To(Equal(int64(0)))
+
+			n, err := c.ExportRecipesForAccount(accID, []*models.Recipe{
+				{ID: models.NewConsistentRecipeID("pancakes"), Name: "Pancakes"},
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(n).To(Equal(1))
+
+			Expect(c.RecipesForAccount(accID).Num()).To(Equal(int64(1)))
+		})
+
+		It("sees files added to the directory after RefreshForAccount", func() {
+			c := NewLocalClient()
+			c.SetRootDirectory(accID, "")
+			Expect(c.RecipesForAccount(accID).Num()).To(Equal(int64(0)))
+
+			// Simulate a recipe file appearing outside of the app
+			id := models.NewConsistentRecipeID("external")
+			content := `{"id":"` + id.String() + `","name":"External Recipe"}`
+			Expect(os.WriteFile(filepath.Join(accountBase(), "external.json"), []byte(content), 0600)).To(Succeed())
+
+			// The cache is stale until the next sync refreshes it
+			Expect(c.RecipesForAccount(accID).Num()).To(Equal(int64(0)))
+			Expect(c.RefreshForAccount(accID)).To(Succeed())
+			Expect(c.RecipesForAccount(accID).Num()).To(Equal(int64(1)))
+		})
+
+		It("round-trips an exported recipe through List", func() {
+			c := NewLocalClient()
+			c.SetRootDirectory(accID, "")
+
+			id := models.NewConsistentRecipeID("roundtrip")
+			_, err := c.ExportRecipesForAccount(accID, []*models.Recipe{{
+				ID:       id,
+				Name:     "Roundtrip",
+				Servings: 2,
+			}})
+			Expect(err).ToNot(HaveOccurred())
+
+			listed := c.RecipesForAccount(accID).List()
+			Expect(listed).To(HaveLen(1))
+			Expect(listed[0].ID).To(Equal(id))
+			Expect(listed[0].Name).To(Equal("Roundtrip"))
+			Expect(listed[0].Servings).To(Equal(int8(2)))
+			// Source recipes are owned by the account they belong to
+			Expect(listed[0].Owner).To(Equal(accID))
+		})
+	})
 })

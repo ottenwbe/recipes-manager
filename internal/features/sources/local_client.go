@@ -21,12 +21,12 @@ import (
 // It only ever holds the recipes of the account it was created for, so no
 // owner scoping is needed (see SourceRecipes in source.go).
 type localRecipes struct {
-	rootDir     string // Root directory for recipes
-	accountID   models.AccID
-	recipes     []*models.Recipe
-	pictures    map[models.RecipeID]map[string]*models.RecipePicture
-	initializer sync.Once
-	mu          sync.Mutex
+	rootDir   string // Root directory for recipes
+	accountID models.AccID
+	recipes   []*models.Recipe
+	pictures  map[models.RecipeID]map[string]*models.RecipePicture
+	loaded    bool // cache is populated; cleared by refresh() when the dir changed
+	mu        sync.Mutex
 }
 
 // newLocalRecipes creates a new localRecipes instance
@@ -38,74 +38,91 @@ func newLocalRecipes(rootDir string, accountID models.AccID) *localRecipes {
 	}
 }
 
-// ensureCache ensures the recipes and pictures are loaded from the filesystem
+// ensureCache loads the recipes and pictures from the filesystem on first
+// use. The result is cached for the lifetime of the instance; call refresh()
+// after the directory changed (e.g. an export wrote new files) so the next
+// read does not serve stale data.
 func (r *localRecipes) ensureCache() {
-	r.initializer.Do(func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
-		// Ensure the directory exists
-		if err := os.MkdirAll(r.rootDir, 0750); err != nil {
-			log.WithError(err).Errorf("Failed to create directory %s", r.rootDir)
-			return
+	if r.loaded {
+		return
+	}
+	r.loaded = true
+
+	// Ensure the directory exists
+	if err := os.MkdirAll(r.rootDir, 0750); err != nil {
+		log.WithError(err).Errorf("Failed to create directory %s", r.rootDir)
+		return
+	}
+
+	// Read all recipe files from the directory
+	files, err := os.ReadDir(r.rootDir)
+	if err != nil {
+		log.WithError(err).Errorf("Failed to read directory %s", r.rootDir)
+		return
+	}
+
+	r.recipes = make([]*models.Recipe, 0)
+	r.pictures = make(map[models.RecipeID]map[string]*models.RecipePicture)
+
+	for _, file := range files {
+		if file.IsDir() {
+			continue
 		}
 
-		// Read all recipe files from the directory
-		files, err := os.ReadDir(r.rootDir)
-		if err != nil {
-			log.WithError(err).Errorf("Failed to read directory %s", r.rootDir)
-			return
-		}
+		filePath := filepath.Join(r.rootDir, file.Name())
+		ext := strings.ToLower(filepath.Ext(file.Name()))
 
-		r.recipes = make([]*models.Recipe, 0)
-		r.pictures = make(map[models.RecipeID]map[string]*models.RecipePicture)
-
-		for _, file := range files {
-			if file.IsDir() {
+		switch ext {
+		case ".json":
+			recipe, pictures, err := parseRecipeFromFile(filePath)
+			if err != nil {
+				log.WithError(err).Errorf("Failed to parse JSON recipe from %s", filePath)
 				continue
 			}
-
-			filePath := filepath.Join(r.rootDir, file.Name())
-			ext := strings.ToLower(filepath.Ext(file.Name()))
-
-			switch ext {
-			case ".json":
-				recipe, pictures, err := parseRecipeFromFile(filePath)
-				if err != nil {
-					log.WithError(err).Errorf("Failed to parse JSON recipe from %s", filePath)
-					continue
+			if recipe != nil {
+				// Set owner to this account
+				recipe.Owner = r.accountID
+				r.recipes = append(r.recipes, recipe)
+				if pictures != nil {
+					r.pictures[recipe.ID] = pictures
 				}
-				if recipe != nil {
-					// Set owner to this account
-					recipe.Owner = r.accountID
-					r.recipes = append(r.recipes, recipe)
-					if pictures != nil {
-						r.pictures[recipe.ID] = pictures
-					}
-				}
-			case ".html":
-				recipe, pictures, err := parseRecipeFromHTMLFile(filePath)
-				if err != nil {
-					log.WithError(err).Errorf("Failed to parse HTML recipe from %s", filePath)
-					continue
-				}
-				if recipe != nil {
-					// Set owner to this account
-					recipe.Owner = r.accountID
-					r.recipes = append(r.recipes, recipe)
-					if pictures != nil {
-						r.pictures[recipe.ID] = pictures
-					}
+			}
+		case ".html":
+			recipe, pictures, err := parseRecipeFromHTMLFile(filePath)
+			if err != nil {
+				log.WithError(err).Errorf("Failed to parse HTML recipe from %s", filePath)
+				continue
+			}
+			if recipe != nil {
+				// Set owner to this account
+				recipe.Owner = r.accountID
+				r.recipes = append(r.recipes, recipe)
+				if pictures != nil {
+					r.pictures[recipe.ID] = pictures
 				}
 			}
 		}
+	}
 
-		log.WithFields(log.Fields{
-			"accountID": r.accountID,
-			"directory": r.rootDir,
-			"count":     len(r.recipes),
-		}).Debug("Loaded recipes from local directory")
-	})
+	log.WithFields(log.Fields{
+		"accountID": r.accountID,
+		"directory": r.rootDir,
+		"count":     len(r.recipes),
+	}).Debug("Loaded recipes from local directory")
+}
+
+// refresh discards the cached listing and reloads it from disk. Call it after
+// the account's directory changed (files exported, added or removed outside
+// of the cache) so subsequent reads see the current state.
+func (r *localRecipes) refresh() {
+	r.mu.Lock()
+	r.loaded = false
+	r.mu.Unlock()
+
+	r.ensureCache()
 }
 
 // List returns all recipes from the local directory
@@ -247,9 +264,17 @@ func (c *LocalClient) DisconnectAccount(accountID models.AccID) error {
 	return nil
 }
 
-// RefreshForAccount - Local sources don't have OAuth tokens to refresh
+// RefreshForAccount refreshes the account's view of its local source. There
+// are no OAuth tokens to refresh, but the cached directory listing goes stale
+// whenever files on disk changed (e.g. after an export or manual edits), so
+// it is reloaded here to make the next sync see the current state.
 func (c *LocalClient) RefreshForAccount(accountID models.AccID) error {
-	// No-op for local sources
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if lr, ok := c.accountRecipes[accountID].(*localRecipes); ok {
+		lr.refresh()
+	}
 	return nil
 }
 
@@ -322,6 +347,13 @@ func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToE
 		exported++
 	}
 
+	// The files just written are not part of the cache yet (it may have been
+	// loaded before the export, or not at all): reload it so subsequent reads
+	// - e.g. an import right after an export - see the new files
+	if lr, ok := c.accountRecipes[accountID].(*localRecipes); ok {
+		lr.refresh()
+	}
+
 	log.WithFields(log.Fields{
 		"accountID": accountID,
 		"exported":  exported,
@@ -338,16 +370,11 @@ func (c *LocalClient) ImportFromDirectory(accountID models.AccID, directory stri
 	// Store the directory as the root for this account
 	c.accountRoots[accountID] = directory
 
-	// Initialize recipes for this account
-	c.accountRecipes[accountID] = newLocalRecipes(directory, accountID)
-
-	// Force cache refresh
-	if lr, ok := c.accountRecipes[accountID].(*localRecipes); ok {
-		// Reset the once to allow re-reading
-		lr.initializer = sync.Once{}
-		// Trigger cache load
-		lr.ensureCache()
-	}
+	// Initialize recipes for this account and eagerly read the directory
+	// (files may have changed since a previous cache was loaded)
+	lr := newLocalRecipes(directory, accountID)
+	c.accountRecipes[accountID] = lr
+	lr.refresh()
 
 	// Return the count
 	count := c.accountRecipes[accountID].Num()
