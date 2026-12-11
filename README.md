@@ -112,8 +112,9 @@ security:
 | `recipeDB.host` | string | `mongodb://127.0.0.1:27017` | ✓ Yes | MongoDB connection string |
 | `html.address` | string | `:8080` | No | Server listening address (host:port) |
 | `html.cors.origin` | string | `*` | No | CORS origin header for browser requests |
-| `accountDB.name` | string | `accounts` | No | MongoDB database name for accounts |
-| `accountDB.collection` | string | `accounts` | No | MongoDB collection name for accounts |
+| `account.db.name` | string | `accounts` | No | MongoDB database name for accounts |
+| `account.db.collection` | string | `accounts` | No | MongoDB collection name for accounts |
+| `account.allowed_redirect_hosts` | []string | dev hosts | No | Allowed host:port values for OAuth redirect URLs (open-redirect protection) |
 | `log.level` | string | `info` | No | Logging level: debug, info, warning, error |
 | `source.redirect` | string | `http://localhost:8080/#!/src` | No | OAuth redirect URL after source authentication |
 | `drive.enabled` | boolean | `false` | No | Enable Google Drive recipe import |

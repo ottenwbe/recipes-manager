@@ -21,6 +21,7 @@ import (
 // It implements the AccountRepository interface.
 type MongoAccountRepository struct {
 	DbClient *db.MongoClient
+	cfg      config.RecipeConfig
 }
 
 const (
@@ -29,9 +30,9 @@ const (
 	// ID key
 	ID = "id"
 	// AccountDBNameCfg is the config key for the account database name
-	AccountDBNameCfg = "accountDB.name"
+	AccountDBNameCfg = "account.db.name"
 	// AccountDBCollectionCfg is the config key for the account collection name
-	AccountDBCollectionCfg = "accountDB.collection"
+	AccountDBCollectionCfg = "account.db.collection"
 	// OIDCIssuerField is the persisted OIDC issuer field name.
 	OIDCIssuerField = "oidcIssuer"
 	// OIDCSubjectField is the persisted OIDC subject field name.
@@ -41,16 +42,15 @@ const (
 // Ensure MongoAccountRepository implements AccountRepository
 var _ AccountRepository = (*MongoAccountRepository)(nil)
 
-func init() {
-	config.Config.SetDefault(AccountDBNameCfg, "accounts")
-	config.Config.SetDefault(AccountDBCollectionCfg, "accounts")
-}
-
 // NewMongoAccountRepository is created and configured
-func NewMongoAccountRepository(database db.DB) AccountRepository {
+func NewMongoAccountRepository(database db.DB, cfg config.RecipeConfig) AccountRepository {
+	// Set module-specific defaults
+	cfg.SetDefault(AccountDBNameCfg, "accounts")
+	cfg.SetDefault(AccountDBCollectionCfg, "accounts")
 
 	repo := &MongoAccountRepository{
 		DbClient: database.(*db.MongoClient),
+		cfg:      cfg,
 	}
 
 	err := repo.createIndexes()
@@ -192,8 +192,8 @@ func (r *MongoAccountRepository) UpdateAccount(account *models.Account) error {
 }
 
 func (r *MongoAccountRepository) getAccountsCollection() *mongo.Collection {
-	dbName := config.Config.GetString(AccountDBNameCfg)
-	collName := config.Config.GetString(AccountDBCollectionCfg)
+	dbName := r.cfg.GetString(AccountDBNameCfg)
+	collName := r.cfg.GetString(AccountDBCollectionCfg)
 	return r.DbClient.Client.Database(dbName).Collection(collName)
 }
 

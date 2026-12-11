@@ -79,7 +79,7 @@ var _ = Describe("Keycloak API", func() {
 	Context("Keycloak Disabled", func() {
 		It("disables keycloak endpoints (by default)", func() {
 
-			account.AddAuthAPIsToHandler(handler, account.NewMongoAccountRepository(database), nil)
+			account.AddAuthAPIsToHandler(handler, account.NewMongoAccountRepository(database, config.Config), nil, config.Config)
 			appServer = server.NewServerWithAddress(handler)
 			appServer.Run()
 			waitForServer()
@@ -94,7 +94,7 @@ var _ = Describe("Keycloak API", func() {
 
 	Context("Auth Status", func() {
 		It("returns disabled status when keycloak is disabled", func() {
-			account.AddAuthAPIsToHandler(handler, account.NewMongoAccountRepository(database), nil)
+			account.AddAuthAPIsToHandler(handler, account.NewMongoAccountRepository(database, config.Config), nil, config.Config)
 			appServer = server.NewServerWithAddress(handler)
 			appServer.Run()
 			waitForServer()

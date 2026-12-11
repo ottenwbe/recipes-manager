@@ -516,8 +516,8 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 	// Verify the source type supports export
 	if accountSource.Type != models.GoogleDriveSource && accountSource.Type != models.LocalSource {
 		log.WithFields(log.Fields{
-			"accountID":   acc.ID,
-			"sourceID":    sourceID,
+			"accountID":  acc.ID,
+			"sourceID":   sourceID,
 			"sourceType": accountSource.Type,
 		}).Warn("Export attempted for unsupported source type")
 		c.JSON(http.StatusNotImplemented, server.H{"error": "export is not supported for source type: " + string(accountSource.Type)})
@@ -560,7 +560,7 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 		log.WithError(err).WithFields(log.Fields{
 			"accountID":   acc.ID,
 			"sourceID":    sourceID,
-			"sourceType": accountSource.Type,
+			"sourceType":  accountSource.Type,
 			"recipeCount": len(filteredRecipes),
 		}).Error("Failed to export recipes")
 		c.JSON(http.StatusInternalServerError, server.H{"error": "failed to export recipes: " + err.Error()})
@@ -568,10 +568,10 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 	}
 
 	log.WithFields(log.Fields{
-		"accountID":   acc.ID,
-		"sourceID":    sourceID,
+		"accountID":  acc.ID,
+		"sourceID":   sourceID,
 		"sourceType": accountSource.Type,
-		"exported":    exported,
+		"exported":   exported,
 	}).Info("Recipes exported successfully")
 
 	c.JSON(http.StatusOK, ExportResponse{
