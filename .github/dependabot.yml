@@ -28,3 +28,17 @@ updates:
       - "dependencies"
     cooldown:
       default-days: 4
+
+  # Dockerfile base images (digest-pinned; dependabot keeps tags and digests
+  # current under the same 4-day cooldown). Licenses: golang=BSD-3-Clause,
+  # alpine=MIT — MIT-compatible.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: "monday"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+    cooldown:
+      default-days: 4
