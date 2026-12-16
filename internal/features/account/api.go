@@ -96,11 +96,19 @@ type RecipeDeleter interface {
 	RemoveAllByOwner(ownerID models.AccID) error
 }
 
+// SourceDeleter deletes all source connections of an account (local source
+// folders, provider tokens and records) as part of the account deletion
+// cascade (GDPR Art. 17). Implemented by sources.AccountSourceService.
+type SourceDeleter interface {
+	DeleteAllAccountSources(accountID models.AccID) error
+}
+
 // AuthKeyCloakAPI for authorization
 type AuthKeyCloakAPI struct {
 	handler              server.Handler
 	repo                 AccountRepository
 	recipeDeleter        RecipeDeleter
+	sourceDeleter        SourceDeleter
 	cfg                  config.RecipeConfig
 	provider             *oidc.Provider
 	keyCloakConfig       *oauth2.Config
@@ -108,7 +116,7 @@ type AuthKeyCloakAPI struct {
 }
 
 // AddAuthAPIsToHandler constructs an API for recipes
-func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, recipeDeleter RecipeDeleter, cfg config.RecipeConfig) {
+func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, recipeDeleter RecipeDeleter, sourceDeleter SourceDeleter, cfg config.RecipeConfig) {
 	// Set module-specific defaults
 	cfg.SetDefault(AllowedRedirectHostsCfg, []string{
 		"localhost:3000",
@@ -128,6 +136,7 @@ func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, recipe
 		handler:              handler,
 		repo:                 repo,
 		recipeDeleter:        recipeDeleter,
+		sourceDeleter:        sourceDeleter,
 		cfg:                  cfg,
 		allowedRedirectHosts: allowedHosts,
 	}
@@ -548,7 +557,7 @@ func (*AuthKeyCloakAPI) handleLogout() func(c *server.APICallContext) {
 
 // handleDeleteAccount documentation
 // @Summary Delete the authenticated user's account
-// @Description Deletes the authenticated user's account and all their recipes. This is a permanent action that cannot be undone.
+// @Description Deletes the authenticated user's account, all their recipes and all their source connections (local source folders on the server, provider token revocation and source records). This is a permanent action that cannot be undone.
 // @Tags Account
 // @Produce json
 // @Success 200 {object} map[string]interface{}
@@ -602,6 +611,17 @@ func (a *AuthKeyCloakAPI) handleDeleteAccount() func(c *server.APICallContext) {
 				// Continue with account deletion even if recipe deletion fails
 			}
 			log.Infof("Deleted all recipes for account %s", acc.ID)
+		}
+
+		// Delete all source connections (local source folders, provider
+		// tokens and records) — GDPR Art. 17 cascade
+		if a.sourceDeleter != nil {
+			if err := a.sourceDeleter.DeleteAllAccountSources(acc.ID); err != nil {
+				log.WithError(err).Errorf("Failed to delete account sources for account %s", acc.ID)
+				// Continue with account deletion even if source cleanup fails
+			} else {
+				log.Infof("Deleted all account sources for account %s", acc.ID)
+			}
 		}
 
 		// Delete the account

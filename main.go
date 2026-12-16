@@ -162,7 +162,7 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 	}
 	sources.AddAccountSourcesAPIToHandler(handler, accountSourceService, syncService, recipesDB)
 	server.AddServerAPIToHandler(handler, func() error { return recipesDB.Ping() })
-	account.AddAuthAPIsToHandler(handler, accountRepo, recipesDB, config.Config)
+	account.AddAuthAPIsToHandler(handler, accountRepo, recipesDB, accountSourceService, config.Config)
 
 	return handler, nil
 }
