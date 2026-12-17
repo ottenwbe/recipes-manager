@@ -391,6 +391,8 @@ The interactive Swagger UI is available at `/swagger/index.html` when the servic
 I created this project for the purpose of educating myself and personal use.
 If you are interested in the outcome, feel free to contribute; this work is published under the MIT license.
 
+**Project Status**: Currently in alpha state with no immediate plans for production release.
+
 Later changes and improvements have been supported by opencode and other AI Agents.
 
 ## Notice
