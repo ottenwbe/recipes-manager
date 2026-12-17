@@ -15,6 +15,7 @@ Module: `github.com/ottenwbe/recipes-manager` (Go 1.26). Application-internal pa
   ```
   (The project is MIT-licensed — see `LICENSE`. Older files still carry the `/* MIT License - see LICENSE file */` block comment; new and touched files use the SPDX line.)
 - Logging via logrus, imported as `log "github.com/sirupsen/logrus"`.
+- Locking: prefer `defer mu.Unlock()`. When a lock-guarded lookup's result is used outside the lock (e.g., disk I/O afterwards), factor the lookup into a small helper that holds the lock only for the lookup (see `LocalClient.lookupSource`) instead of repeating explicit `Lock()`/`Unlock()` pairs at call sites.
 - Format and vet before committing: `make fmt` (gofmt -s) and `make vet` (`go vet ./...`). `make verify` runs all QA steps (mod verify, vet, test). Keep dependencies tidy with `go mod tidy`; add new deps via `go get`. API endpoints carry Swagger annotations; regenerate docs with `make api-docu` (`swag init`).
 
 **Build and Quality Commands**: Use the provided `make` commands for all build and quality checks:
@@ -58,6 +59,7 @@ All tests use **Ginkgo v2 + Gomega** (already in `go.mod`). Do not write plain `
   ```
 - Run tests with `make test` (runs `test.sh`: starts a MongoDB container, then `ginkgo -v -cover ./...`). DB-backed tests require that MongoDB, so prefer `make test` over raw `go test`. For a single package: `ginkgo ./recipes/...`.
 - New package? Add a `<pkg>_suite_test.go` bootstrap with `RunSpecs` before adding specs.
+- **Specs must not leak global state or depend on execution order.** Ginkgo randomizes the top-level container order on every run, so later-running specs must see the same configuration as earlier ones. Suite bootstraps own suite-wide config defaults (e.g., `sources_suite_test.go` enables `drive.enabled`); specs must not override those in `BeforeEach`/`AfterEach` — if a spec truly needs a different value, save and restore the exact previous value and never leave a default behind that breaks other specs.
 
 ## Configuration Management
 
@@ -165,8 +167,19 @@ When adding a method to `Recipes`, first decide its scope (accessible vs. owned-
 name it accordingly; update this convention only consciously. Source providers only ever
 implement `SourceRecipes` — do not add owner-aware methods to them.
 
+## Package structure
+
+Rules for organizing code; rationale and the future direction live in [DESIGN_PACKAGE_STRUCTURE.md](design/DESIGN_PACKAGE_STRUCTURE.md).
+
+- **Feature-first packages**: application functionality lives under `internal/features/<name>/`, one directory per domain concept (`account`, `recipes`, `sources`). Do not introduce layer-first packages that cut across features (a global `internal/service` or `internal/http`).
+- **Feature boundaries use consumer-defined interfaces**: one feature must not import another feature's concrete types. The consumer declares the small interface (see `account.RecipeDeleter` and `account.SourceDeleter`) and the provider feature implements it — dependency inversion keeps the graph acyclic and features testable in isolation.
+- **External systems behind adapters**: identity providers, cloud storage and similar dependencies are accessed only through ports/adapters; provider-specific types must not cross feature boundaries.
+- **Naming**: packages are domain nouns; technology names go in subpackages (e.g. `identity/keycloak/`, never a top-level `keycloak/`).
+- **`models/` is a shrinking shared kernel**: it exists only because Go forbids import cycles. New types belong in the feature that owns them; reserve `models/` for truly cross-cutting value objects (`AccID`, `RecipeID`, ...).
+- **Splitting a package is a conscious decision**: split only when one of the triggers in the design doc applies (halves changing for different reasons, heavy mocking to test one half, swapping an external dependency, ~2–3k+ lines). When splitting, refactor incrementally — keep the repo buildable and tests green at every step and move tests with the code; no big-bang rewrites.
+
 ## Design Documents
 
-The `design/` directory contains the system architecture and feature specifications. **[ARCHITECTURE.md](design/ARCHITECTURE.md)** is the primary reference for understanding the overall system architecture. Feature-specific designs are documented in files following the `FEATURE_*.md` naming pattern.
+The `design/` directory contains the system architecture and feature specifications. **[ARCHITECTURE.md](design/ARCHITECTURE.md)** is the primary reference for understanding the overall system architecture. Feature-specific designs are documented in files following the `FEATURE_*.md` naming pattern. Cross-cutting architectural decisions and future direction are documented as `DESIGN_*.md` — see [DESIGN_PACKAGE_STRUCTURE.md](design/DESIGN_PACKAGE_STRUCTURE.md) (proposed package-structure direction and split decision framework; status: future design, not yet implemented).
 
 **Important**: Before implementing any new feature, document its requirements and specifications in the `design/` folder first, following the `FEATURE_*.md` pattern.
