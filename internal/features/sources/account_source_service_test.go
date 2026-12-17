@@ -217,13 +217,25 @@ var _ = Describe("AccountSourceService", func() {
 			return filepath.Join(baseDir, uuid.UUID(accID).String())
 		}
 
-		It("CreateAccountSource registers the account base directory without double-joining", func() {
-			_, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+		It("CreateAccountSource registers the source's dedicated directory", func() {
+			as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
 			Expect(err).ToNot(HaveOccurred())
 
-			root, err := localClient.GetRootDirectory(accID)
+			sid, err := SourceIDFromString(as.SourceID)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(root).To(Equal(accountBase()))
+			root, err := localClient.GetRootDirectoryForSource(accID, sid)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(root).To(Equal(filepath.Join(accountBase(), as.SourceID)))
+
+			// the persisted config selects the same directory
+			fetched, err := localSvc.GetAccountSource(accID, as.SourceID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(fetched.Config["directory"]).To(Equal(as.SourceID))
+
+			// the folder is created eagerly
+			info, err := os.Stat(root)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(info.IsDir()).To(BeTrue())
 		})
 
 		It("CompleteOAuthFlow stores a relative directory and resolves it under the account base", func() {
@@ -236,9 +248,28 @@ var _ = Describe("AccountSourceService", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(fetched.Config["directory"]).To(Equal("my-recipes"))
 
-			root, err := localClient.GetRootDirectory(accID)
+			sid, err := SourceIDFromString(as.SourceID)
+			Expect(err).ToNot(HaveOccurred())
+			root, err := localClient.GetRootDirectoryForSource(accID, sid)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(root).To(Equal(filepath.Join(accountBase(), "my-recipes")))
+		})
+
+		It("CompleteOAuthFlow with an empty code keeps the stored dedicated directory", func() {
+			as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(localSvc.CompleteOAuthFlow(accID, as.SourceID, "")).To(Succeed())
+
+			fetched, err := localSvc.GetAccountSource(accID, as.SourceID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(fetched.Config["directory"]).To(Equal(as.SourceID))
+
+			sid, err := SourceIDFromString(as.SourceID)
+			Expect(err).ToNot(HaveOccurred())
+			root, err := localClient.GetRootDirectoryForSource(accID, sid)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(root).To(Equal(filepath.Join(accountBase(), as.SourceID)))
 		})
 
 		It("ExportRecipes re-derives the root from the persisted config after a restart", func() {
@@ -259,14 +290,14 @@ var _ = Describe("AccountSourceService", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("ExportRecipes accepts a legacy absolute directory stored by an earlier version", func() {
+		It("ExportRecipes accepts an absolute directory contained in the account base", func() {
 			as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
 			Expect(err).ToNot(HaveOccurred())
 
-			legacy := filepath.Join(accountBase(), "legacy")
+			absolute := filepath.Join(accountBase(), "custom")
 			fetched, err := localSvc.GetAccountSource(accID, as.SourceID)
 			Expect(err).ToNot(HaveOccurred())
-			fetched.Config["directory"] = legacy
+			fetched.Config["directory"] = absolute
 			Expect(repo.UpdateAccountSource(fetched)).To(Succeed())
 
 			freshClient := NewLocalClient()
@@ -276,9 +307,11 @@ var _ = Describe("AccountSourceService", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(n).To(Equal(0))
 
-			root, err := freshClient.GetRootDirectory(accID)
+			sid, err := SourceIDFromString(as.SourceID)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(root).To(Equal(legacy))
+			root, err := freshClient.GetRootDirectoryForSource(accID, sid)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(root).To(Equal(absolute))
 		})
 
 		It("TriggerSync re-registers the local client with the persisted directory after a restart", func() {
@@ -294,6 +327,127 @@ var _ = Describe("AccountSourceService", func() {
 			status, err := freshSvc.GetSyncStatus(accID, as.SourceID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(status).To(Equal(models.SyncStatusSynced))
+		})
+
+		Describe("folder deletion", func() {
+			It("deletes the source's folder", func() {
+				as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+				Expect(err).ToNot(HaveOccurred())
+
+				dir := filepath.Join(accountBase(), as.SourceID)
+				Expect(os.WriteFile(filepath.Join(dir, "Pancakes.json"), []byte("{}"), 0600)).To(Succeed())
+
+				Expect(localSvc.DeleteAccountSource(accID, as.SourceID)).To(Succeed())
+
+				_, err = os.Stat(dir)
+				Expect(os.IsNotExist(err)).To(BeTrue())
+			})
+
+			It("deletes the account base directory when it was the last local source", func() {
+				as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "Local files")
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(localSvc.DeleteAccountSource(accID, as.SourceID)).To(Succeed())
+
+				_, err = os.Stat(accountBase())
+				Expect(os.IsNotExist(err)).To(BeTrue())
+			})
+
+			It("keeps the folder of a remaining local source", func() {
+				first, err := localSvc.CreateAccountSource(accID, models.LocalSource, "first")
+				Expect(err).ToNot(HaveOccurred())
+				second, err := localSvc.CreateAccountSource(accID, models.LocalSource, "second")
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(localSvc.DeleteAccountSource(accID, first.SourceID)).To(Succeed())
+
+				// first source's folder is gone
+				_, err = os.Stat(filepath.Join(accountBase(), first.SourceID))
+				Expect(os.IsNotExist(err)).To(BeTrue())
+
+				// second source's folder and the account base remain
+				info, err := os.Stat(filepath.Join(accountBase(), second.SourceID))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(info.IsDir()).To(BeTrue())
+				_, err = os.Stat(accountBase())
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("keeps a folder still used by another source (shared-directory guard)", func() {
+				first, err := localSvc.CreateAccountSource(accID, models.LocalSource, "first")
+				Expect(err).ToNot(HaveOccurred())
+				second, err := localSvc.CreateAccountSource(accID, models.LocalSource, "second")
+				Expect(err).ToNot(HaveOccurred())
+
+				// point both sources at the same directory
+				secondFetched, err := localSvc.GetAccountSource(accID, second.SourceID)
+				Expect(err).ToNot(HaveOccurred())
+				secondFetched.Config["directory"] = first.SourceID
+				Expect(repo.UpdateAccountSource(secondFetched)).To(Succeed())
+
+				Expect(localSvc.DeleteAccountSource(accID, first.SourceID)).To(Succeed())
+
+				// the shared folder survives, and so does the account base
+				info, err := os.Stat(filepath.Join(accountBase(), first.SourceID))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(info.IsDir()).To(BeTrue())
+				_, err = os.Stat(accountBase())
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("never deletes a directory escaping the account base", func() {
+				as, err := localSvc.CreateAccountSource(accID, models.LocalSource, "x")
+				Expect(err).ToNot(HaveOccurred())
+
+				victim := filepath.Join(baseDir, "victim")
+				fetched, err := localSvc.GetAccountSource(accID, as.SourceID)
+				Expect(err).ToNot(HaveOccurred())
+				fetched.Config["directory"] = victim
+				Expect(repo.UpdateAccountSource(fetched)).To(Succeed())
+				Expect(os.MkdirAll(victim, 0750)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(victim, "precious.json"), []byte("{}"), 0600)).To(Succeed())
+
+				Expect(localSvc.DeleteAccountSource(accID, as.SourceID)).To(Succeed())
+
+				// the victim directory is untouched
+				_, err = os.Stat(filepath.Join(victim, "precious.json"))
+				Expect(err).ToNot(HaveOccurred())
+			})
+		})
+
+		Describe("Drive interaction", func() {
+			// No config juggling here: the suite bootstrap (sources_suite_test.go)
+			// keeps drive.enabled=true for the whole suite. Overriding it in an
+			// AfterEach would leak into subsequently running containers and break
+			// specs that create Google Drive sources (Ginkgo randomizes the
+			// container order per run).
+			It("does not revoke the Drive connection when a local source is deleted", func() {
+				// token files are written relative to the CWD; isolate them
+				GinkgoT().Chdir(GinkgoT().TempDir())
+
+				driveClient := OpenNewGoogleDriveConnection()
+				driveSvc := NewAccountSourceService(repo, driveClient, localClient, NewSources())
+
+				driveSource, err := driveSvc.CreateAccountSource(accID, models.GoogleDriveSource, "drive")
+				Expect(err).ToNot(HaveOccurred())
+
+				// simulate an existing Drive connection via its token file
+				tokenFile := driveClient.tokenFileForAccount(accID)
+				Expect(os.WriteFile(tokenFile, []byte("fake-token"), 0600)).To(Succeed())
+
+				// delete a LOCAL source instead — Drive must not be touched
+				localSource, err := driveSvc.CreateAccountSource(accID, models.LocalSource, "local")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(driveSvc.DeleteAccountSource(accID, localSource.SourceID)).To(Succeed())
+
+				_, err = os.Stat(tokenFile)
+				Expect(err).ToNot(HaveOccurred()) // Drive token file still there
+
+				// now delete the Drive source — its token file is removed
+				Expect(driveSvc.DeleteAccountSource(accID, driveSource.SourceID)).To(Succeed())
+				_, err = os.Stat(tokenFile)
+				Expect(os.IsNotExist(err)).To(BeTrue())
+			})
 		})
 	})
 })

@@ -383,6 +383,9 @@ Test cases:
 4. **What about account sources?**
    - Currently: Only recipes are deleted, not account sources
    - Alternative: Add cascade delete for account sources
+   - **Resolved (design)**: `FEATURE_LOCAL_SOURCE_STORAGE.md` §7 adds a
+     `SourceDeleter` cascade (`DeleteAllAccountSources`) to account deletion,
+     including deletion of local source folders.
 
 ## Future Enhancements
 

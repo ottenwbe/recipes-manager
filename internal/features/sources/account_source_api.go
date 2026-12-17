@@ -311,7 +311,7 @@ func (a *AccountSourceAPI) updateAccountSource(c *server.APICallContext) {
 
 // disconnectAccountSource disconnects a source from the account
 // @Summary Disconnect account source
-// @Description Disconnect a source from the authenticated account
+// @Description Disconnect a source from the authenticated account. For local sources, the source's folder on the server (including all exported recipe files) is deleted; if it was the account's last local source, the account's local directory is deleted as well. This is a permanent action that cannot be undone.
 // @Tags Account Sources
 // @Produce json
 // @Param sourceId path string true "Source ID"

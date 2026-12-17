@@ -21,7 +21,7 @@ const docTemplate = `{
     "paths": {
         "/accounts/me": {
             "delete": {
-                "description": "Deletes the authenticated user's account and all their recipes. This is a permanent action that cannot be undone.",
+                "description": "Deletes the authenticated user's account, all their recipes and all their source connections (local source folders on the server, provider token revocation and source records). This is a permanent action that cannot be undone.",
                 "produces": [
                     "application/json"
                 ],
@@ -287,7 +287,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "Disconnect a source from the authenticated account",
+                "description": "Disconnect a source from the authenticated account. For local sources, the source's folder on the server (including all exported recipe files) is deleted; if it was the account's last local source, the account's local directory is deleted as well. This is a permanent action that cannot be undone.",
                 "produces": [
                     "application/json"
                 ],

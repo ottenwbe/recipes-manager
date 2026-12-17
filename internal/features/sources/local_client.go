@@ -153,47 +153,237 @@ func (r *localRecipes) Pictures(id models.RecipeID) map[string]*models.RecipePic
 	return nil
 }
 
-// LocalClient implements SourceClient for local file system operations
-// Local sources don't require OAuth - they work directly with files
+// localSourceKey identifies one local source: the account + source pair.
+// A LocalClient tracks state per source, so an account can hold n local
+// sources with n independent folders (see FEATURE_LOCAL_SOURCE_STORAGE.md).
+type localSourceKey struct {
+	accountID models.AccID
+	sourceID  SourceID
+}
+
+// localSource is the in-memory state of one local source.
+type localSource struct {
+	accountID models.AccID
+	sourceID  SourceID
+	rootDir   string
+	recipes   *localRecipes
+}
+
+// LocalClient manages the local file system side of per-account local
+// sources. State is kept per (account, source) pair, so n local sources of
+// one account map to n independent folders. Folder deletion is orchestrated
+// by AccountSourceService (DeleteAccountSource) via the guarded helpers
+// DeleteSourceDirectory / DeleteAccountDirectory - this client only manages
+// in-memory state and never deletes folders on its own.
 type LocalClient struct {
-	accountRecipes map[models.AccID]SourceRecipes
-	accountRoots   map[models.AccID]string // Account ID -> root directory for local files
-	mu             sync.Mutex
+	mu      sync.Mutex
+	sources map[localSourceKey]*localSource
 }
 
 // NewLocalClient creates a new LocalClient
 func NewLocalClient() *LocalClient {
 	return &LocalClient{
-		accountRecipes: make(map[models.AccID]SourceRecipes),
-		accountRoots:   make(map[models.AccID]string),
+		sources: make(map[localSourceKey]*localSource),
 	}
 }
 
-// ID of this SourceClient
-func (c *LocalClient) ID() SourceID {
-	id, err := uuid.Parse("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
-	if err != nil {
-		// This should never happen as we're using a fixed UUID
-		log.WithError(err).Error("Failed to parse LocalClient ID")
-		return SourceID(uuid.Nil)
-	}
-	return SourceID(id)
-}
+// SetRootDirectoryForSource sets the root directory for one local source and
+// creates it eagerly. directory is resolved via resolveAccountRoot: empty
+// selects the account base directory (legacy sources), relative values
+// resolve under the account base, and new sources store their sourceID as
+// the relative directory (AccountSourceService.CreateAccountSource).
+func (c *LocalClient) SetRootDirectoryForSource(accountID models.AccID, sourceID SourceID, directory string) error {
+	finalDir := resolveAccountRoot(accountID, directory)
 
-// ConnectOAuthForAccount - For local sources, we don't use OAuth, but we need to
-// initialize the account's local storage directory. The "code" parameter contains
-// the directory path (relative to the account's base directory; empty selects the
-// base directory itself).
-func (c *LocalClient) ConnectOAuthForAccount(accountID models.AccID, code string) error {
-	finalDir := resolveAccountRoot(accountID, code)
+	if err := os.MkdirAll(finalDir, 0750); err != nil {
+		log.WithError(err).WithField("directory", finalDir).Error("Failed to create local source directory")
+		return fmt.Errorf("failed to create local source directory %s: %w", finalDir, err)
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.accountRoots[accountID] = finalDir
-	c.accountRecipes[accountID] = newLocalRecipes(finalDir, accountID)
-
+	c.sources[localSourceKey{accountID: accountID, sourceID: sourceID}] = &localSource{
+		accountID: accountID,
+		sourceID:  sourceID,
+		rootDir:   finalDir,
+		recipes:   newLocalRecipes(finalDir, accountID),
+	}
 	return nil
+}
+
+// lookupSource returns the in-memory state of one local source. The lock is
+// held only for the map lookup (defer-based, panic-safe); the returned value
+// is safe to use afterwards: entries are replaced, never mutated in place,
+// and the per-source recipe cache has its own lock.
+func (c *LocalClient) lookupSource(accountID models.AccID, sourceID SourceID) (*localSource, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ls, exists := c.sources[localSourceKey{accountID: accountID, sourceID: sourceID}]
+	return ls, exists
+}
+
+// ConnectedForSource reports whether one local source is connected (has
+// in-memory state).
+func (c *LocalClient) ConnectedForSource(accountID models.AccID, sourceID SourceID) bool {
+	_, exists := c.lookupSource(accountID, sourceID)
+	return exists
+}
+
+// GetRootDirectoryForSource returns the root directory of one local source
+func (c *LocalClient) GetRootDirectoryForSource(accountID models.AccID, sourceID SourceID) (string, error) {
+	ls, exists := c.lookupSource(accountID, sourceID)
+	if !exists {
+		return "", errors.New("local source not configured for this account/source")
+	}
+	return ls.rootDir, nil
+}
+
+// RecipesForSource returns the recipes view of one local source; nil when
+// the source is not configured.
+func (c *LocalClient) RecipesForSource(accountID models.AccID, sourceID SourceID) SourceRecipes {
+	ls, exists := c.lookupSource(accountID, sourceID)
+	if !exists {
+		return nil
+	}
+	return ls.recipes
+}
+
+// RefreshSource discards the cached directory listing of one local source so
+// the next read sees the current state of the folder. The refresh performs
+// disk I/O and therefore runs outside the client lock.
+func (c *LocalClient) RefreshSource(accountID models.AccID, sourceID SourceID) error {
+	ls, exists := c.lookupSource(accountID, sourceID)
+	if !exists {
+		return errors.New("local source not configured for this account/source")
+	}
+	ls.recipes.refresh()
+	return nil
+}
+
+// DisconnectSource removes the in-memory state of one local source. It does
+// NOT delete anything on disk - folder deletion is the service's job
+// (AccountSourceService.deleteLocalSourceStorage) via the guarded helpers.
+func (c *LocalClient) DisconnectSource(accountID models.AccID, sourceID SourceID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	delete(c.sources, localSourceKey{accountID: accountID, sourceID: sourceID})
+}
+
+// CleanupAccount removes all in-memory state of one account.
+func (c *LocalClient) CleanupAccount(accountID models.AccID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for key := range c.sources {
+		if key.accountID == accountID {
+			delete(c.sources, key)
+		}
+	}
+}
+
+// AccountBaseDirectory returns the account's base directory:
+// <local.default.directory>/<account-uuid>
+func (c *LocalClient) AccountBaseDirectory(accountID models.AccID) string {
+	return accountBaseDirectory(accountID)
+}
+
+// DeleteSourceDirectory deletes the given directory after verifying it is
+// contained within the account's base directory (defense in depth -
+// resolveAccountRoot already enforces containment). Used when a local source
+// is deleted.
+func (c *LocalClient) DeleteSourceDirectory(accountID models.AccID, dir string) error {
+	base := accountBaseDirectory(accountID)
+	if !isWithinDirectory(dir, base) {
+		return fmt.Errorf("refusing to delete %q: outside the account base directory %q", dir, base)
+	}
+	return os.RemoveAll(dir)
+}
+
+// DeleteAccountDirectory deletes the account's base directory. Called when
+// the last local source of an account is deleted (and as part of the account
+// deletion cascade).
+func (c *LocalClient) DeleteAccountDirectory(accountID models.AccID) error {
+	return os.RemoveAll(accountBaseDirectory(accountID))
+}
+
+// accountBaseDirectory returns the account's base directory under the
+// configured local default directory.
+func accountBaseDirectory(accountID models.AccID) string {
+	baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
+	return filepath.Join(baseDir, uuid.UUID(accountID).String())
+}
+
+// isWithinDirectory reports whether dir is base itself or located inside it.
+func isWithinDirectory(dir, base string) bool {
+	cleanedDir := filepath.Clean(dir)
+	cleanedBase := filepath.Clean(base)
+	return cleanedDir == cleanedBase || strings.HasPrefix(cleanedDir, cleanedBase+string(os.PathSeparator))
+}
+
+// localSourceClient binds one (account, source) pair of a LocalClient to the
+// SourceClient interface so the sync service can resolve it through the
+// per-account registry without changing that interface. Every method
+// verifies the account and delegates to the source-scoped LocalClient methods.
+type localSourceClient struct {
+	client    *LocalClient
+	accountID models.AccID
+	sourceID  SourceID
+}
+
+// NewLocalSourceClient creates a per-source SourceClient view on a LocalClient
+func NewLocalSourceClient(client *LocalClient, accountID models.AccID, sourceID SourceID) SourceClient {
+	return &localSourceClient{client: client, accountID: accountID, sourceID: sourceID}
+}
+
+// ConnectOAuthForAccount - For local sources, we don't use OAuth, but we need to
+// initialize the source's local storage directory. The "code" parameter contains
+// the directory path (relative to the account's base directory; empty keeps
+// the stored directory of the source).
+func (c *localSourceClient) ConnectOAuthForAccount(accountID models.AccID, code string) error {
+	if accountID != c.accountID {
+		return fmt.Errorf("account mismatch for local source %s", c.sourceID)
+	}
+	return c.client.SetRootDirectoryForSource(c.accountID, c.sourceID, code)
+}
+
+// ConnectedForAccount reports whether this source is connected for the account
+func (c *localSourceClient) ConnectedForAccount(accountID models.AccID) bool {
+	return accountID == c.accountID && c.client.ConnectedForSource(c.accountID, c.sourceID)
+}
+
+// RecipesForAccount returns the recipes view of this source for the account
+func (c *localSourceClient) RecipesForAccount(accountID models.AccID) SourceRecipes {
+	if accountID != c.accountID {
+		return nil
+	}
+	return c.client.RecipesForSource(c.accountID, c.sourceID)
+}
+
+// DisconnectAccount removes this source's in-memory state (no folder deletion)
+func (c *localSourceClient) DisconnectAccount(accountID models.AccID) error {
+	if accountID != c.accountID {
+		return fmt.Errorf("account mismatch for local source %s", c.sourceID)
+	}
+	c.client.DisconnectSource(c.accountID, c.sourceID)
+	return nil
+}
+
+// RefreshForAccount refreshes this source's cached directory listing
+func (c *localSourceClient) RefreshForAccount(accountID models.AccID) error {
+	if accountID != c.accountID {
+		return fmt.Errorf("account mismatch for local source %s", c.sourceID)
+	}
+	return c.client.RefreshSource(c.accountID, c.sourceID)
+}
+
+// ExportRecipesForAccount exports recipes to this source's folder
+func (c *localSourceClient) ExportRecipesForAccount(accountID models.AccID, recipesToExport []*models.Recipe) (int, error) {
+	if accountID != c.accountID {
+		return 0, fmt.Errorf("account mismatch for local source %s", c.sourceID)
+	}
+	return c.client.ExportRecipesForSource(c.accountID, c.sourceID, recipesToExport)
 }
 
 // resolveAccountRoot returns the final root directory for an account's local
@@ -206,8 +396,7 @@ func (c *LocalClient) ConnectOAuthForAccount(accountID models.AccID, code string
 //     anything else falls back to the default (defense in depth against
 //     path traversal)
 func resolveAccountRoot(accountID models.AccID, storedDirectory string) string {
-	baseDir := config.Config.GetString(LocalDefaultDirectoryCfg)
-	accountBaseDir := filepath.Join(baseDir, uuid.UUID(accountID).String())
+	accountBaseDir := accountBaseDirectory(accountID)
 
 	if storedDirectory == "" {
 		return accountBaseDir
@@ -230,65 +419,21 @@ func resolveAccountRoot(accountID models.AccID, storedDirectory string) string {
 	return cleaned
 }
 
-// ConnectedForAccount checks if an account has a local source configured
-func (c *LocalClient) ConnectedForAccount(accountID models.AccID) bool {
+// ExportRecipesForSource exports recipes to the local file system
+// Each recipe is saved as a JSON file in the source's local directory
+func (c *LocalClient) ExportRecipesForSource(accountID models.AccID, sourceID SourceID, recipesToExport []*models.Recipe) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	_, exists := c.accountRoots[accountID]
-	return exists
-}
-
-// RecipesForAccount returns the recipes interface for an account
-func (c *LocalClient) RecipesForAccount(accountID models.AccID) SourceRecipes {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if _, exists := c.accountRecipes[accountID]; !exists {
-		// Initialize lazily with the account's default directory
-		finalDir := resolveAccountRoot(accountID, "")
-		c.accountRoots[accountID] = finalDir
-		c.accountRecipes[accountID] = newLocalRecipes(finalDir, accountID)
-	}
-	return c.accountRecipes[accountID]
-}
-
-// DisconnectAccount removes an account's local source connection
-func (c *LocalClient) DisconnectAccount(accountID models.AccID) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	delete(c.accountRecipes, accountID)
-	delete(c.accountRoots, accountID)
-
-	return nil
-}
-
-// RefreshForAccount refreshes the account's view of its local source. There
-// are no OAuth tokens to refresh, but the cached directory listing goes stale
-// whenever files on disk changed (e.g. after an export or manual edits), so
-// it is reloaded here to make the next sync see the current state.
-func (c *LocalClient) RefreshForAccount(accountID models.AccID) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if lr, ok := c.accountRecipes[accountID].(*localRecipes); ok {
-		lr.refresh()
-	}
-	return nil
-}
-
-// ExportRecipesForAccount exports recipes to the local file system
-// Each recipe is saved as a JSON file in the account's local directory
-func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToExport []*models.Recipe) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	rootDir, exists := c.accountRoots[accountID]
+	ls, exists := c.sources[localSourceKey{accountID: accountID, sourceID: sourceID}]
 	if !exists {
-		log.WithField("accountID", accountID).Error("Local source not configured for this account")
-		return 0, fmt.Errorf("local source not configured for account %s", accountID)
+		log.WithFields(log.Fields{
+			"accountID": accountID,
+			"sourceID":  sourceID,
+		}).Error("Local source not configured for this account/source")
+		return 0, fmt.Errorf("local source not configured for account %s source %s", accountID, sourceID)
 	}
+	rootDir := ls.rootDir
 
 	// Ensure the directory exists
 	if err := os.MkdirAll(rootDir, 0750); err != nil {
@@ -350,9 +495,7 @@ func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToE
 	// The files just written are not part of the cache yet (it may have been
 	// loaded before the export, or not at all): reload it so subsequent reads
 	// - e.g. an import right after an export - see the new files
-	if lr, ok := c.accountRecipes[accountID].(*localRecipes); ok {
-		lr.refresh()
-	}
+	ls.recipes.refresh()
 
 	log.WithFields(log.Fields{
 		"accountID": accountID,
@@ -360,58 +503,6 @@ func (c *LocalClient) ExportRecipesForAccount(accountID models.AccID, recipesToE
 	}).Info("Local export completed")
 
 	return exported, nil
-}
-
-// ImportFromDirectory imports recipes from a local directory
-func (c *LocalClient) ImportFromDirectory(accountID models.AccID, directory string) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	// Store the directory as the root for this account
-	c.accountRoots[accountID] = directory
-
-	// Initialize recipes for this account and eagerly read the directory
-	// (files may have changed since a previous cache was loaded)
-	lr := newLocalRecipes(directory, accountID)
-	c.accountRecipes[accountID] = lr
-	lr.refresh()
-
-	// Return the count
-	count := c.accountRecipes[accountID].Num()
-	return int(count), nil
-}
-
-// SyncFromDirectory syncs recipes from a local directory (full sync)
-func (c *LocalClient) SyncFromDirectory(accountID models.AccID, directory string) (int, error) {
-	// For local sources, sync is the same as import from directory
-	return c.ImportFromDirectory(accountID, directory)
-}
-
-// GetRootDirectory returns the root directory for an account's local source
-func (c *LocalClient) GetRootDirectory(accountID models.AccID) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	root, exists := c.accountRoots[accountID]
-	if !exists {
-		return "", errors.New("local source not configured for this account")
-	}
-	return root, nil
-}
-
-// SetRootDirectory sets the root directory for an account's local source.
-// directory is resolved via resolveAccountRoot: empty selects the account's
-// default directory, relative values resolve under the account base, and
-// absolute values are accepted only within it.
-func (c *LocalClient) SetRootDirectory(accountID models.AccID, directory string) {
-	finalDir := resolveAccountRoot(accountID, directory)
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.accountRoots[accountID] = finalDir
-	// Update the recipes for this account
-	c.accountRecipes[accountID] = newLocalRecipes(finalDir, accountID)
 }
 
 // sanitizeFileName creates a safe filename from a string
