@@ -212,22 +212,27 @@ func (c *LocalClient) SetRootDirectoryForSource(accountID models.AccID, sourceID
 	return nil
 }
 
+// lookupSource returns the in-memory state of one local source. The lock is
+// held only for the map lookup (defer-based, panic-safe); the returned value
+// is safe to use afterwards: entries are replaced, never mutated in place,
+// and the per-source recipe cache has its own lock.
+func (c *LocalClient) lookupSource(accountID models.AccID, sourceID SourceID) (*localSource, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ls, exists := c.sources[localSourceKey{accountID: accountID, sourceID: sourceID}]
+	return ls, exists
+}
+
 // ConnectedForSource reports whether one local source is connected (has
 // in-memory state).
 func (c *LocalClient) ConnectedForSource(accountID models.AccID, sourceID SourceID) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	_, exists := c.sources[localSourceKey{accountID: accountID, sourceID: sourceID}]
+	_, exists := c.lookupSource(accountID, sourceID)
 	return exists
 }
 
 // GetRootDirectoryForSource returns the root directory of one local source
 func (c *LocalClient) GetRootDirectoryForSource(accountID models.AccID, sourceID SourceID) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	ls, exists := c.sources[localSourceKey{accountID: accountID, sourceID: sourceID}]
+	ls, exists := c.lookupSource(accountID, sourceID)
 	if !exists {
 		return "", errors.New("local source not configured for this account/source")
 	}
@@ -237,10 +242,7 @@ func (c *LocalClient) GetRootDirectoryForSource(accountID models.AccID, sourceID
 // RecipesForSource returns the recipes view of one local source; nil when
 // the source is not configured.
 func (c *LocalClient) RecipesForSource(accountID models.AccID, sourceID SourceID) SourceRecipes {
-	c.mu.Lock()
-	ls, exists := c.sources[localSourceKey{accountID: accountID, sourceID: sourceID}]
-	c.mu.Unlock()
-
+	ls, exists := c.lookupSource(accountID, sourceID)
 	if !exists {
 		return nil
 	}
@@ -248,12 +250,10 @@ func (c *LocalClient) RecipesForSource(accountID models.AccID, sourceID SourceID
 }
 
 // RefreshSource discards the cached directory listing of one local source so
-// the next read sees the current state of the folder.
+// the next read sees the current state of the folder. The refresh performs
+// disk I/O and therefore runs outside the client lock.
 func (c *LocalClient) RefreshSource(accountID models.AccID, sourceID SourceID) error {
-	c.mu.Lock()
-	ls, exists := c.sources[localSourceKey{accountID: accountID, sourceID: sourceID}]
-	c.mu.Unlock()
-
+	ls, exists := c.lookupSource(accountID, sourceID)
 	if !exists {
 		return errors.New("local source not configured for this account/source")
 	}
