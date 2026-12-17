@@ -416,14 +416,11 @@ var _ = Describe("AccountSourceService", func() {
 		})
 
 		Describe("Drive interaction", func() {
-			BeforeEach(func() {
-				config.Config.SetDefault(DriveEnabledCfg, true)
-			})
-
-			AfterEach(func() {
-				config.Config.SetDefault(DriveEnabledCfg, false)
-			})
-
+			// No config juggling here: the suite bootstrap (sources_suite_test.go)
+			// keeps drive.enabled=true for the whole suite. Overriding it in an
+			// AfterEach would leak into subsequently running containers and break
+			// specs that create Google Drive sources (Ginkgo randomizes the
+			// container order per run).
 			It("does not revoke the Drive connection when a local source is deleted", func() {
 				// token files are written relative to the CWD; isolate them
 				GinkgoT().Chdir(GinkgoT().TempDir())
