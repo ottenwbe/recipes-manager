@@ -288,7 +288,7 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 				continue
 			}
 		}
-		for _, pic := range sourceClient.RecipesForAccount(accountID).Pictures(recipe.ID) {
+		for _, pic := range accountRecipes.Pictures(recipe.ID) {
 			if pic == nil {
 				continue
 			}

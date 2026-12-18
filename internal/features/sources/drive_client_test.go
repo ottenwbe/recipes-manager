@@ -8,10 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/config"
+	"github.com/ottenwbe/recipes-manager/models"
+	"golang.org/x/oauth2"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -211,6 +216,34 @@ var _ = Describe("DriveClient", func() {
 			// Further reads are served from the cache
 			Expect(r.List()).To(HaveLen(1))
 			Expect(ts.listRequests).To(Equal(2))
+		})
+	})
+
+	Context("token storage", func() {
+		It("stores token files in the configured directory", func() {
+			dir := GinkgoT().TempDir()
+			config.Config.SetDefault(TokenEncryptionKeyCfg, "test-key")
+			config.Config.SetDefault(DriveTokenDirectoryCfg, dir)
+			DeferCleanup(func() {
+				config.Config.SetDefault(TokenEncryptionKeyCfg, "")
+				config.Config.SetDefault(DriveTokenDirectoryCfg, "")
+			})
+
+			client := OpenNewGoogleDriveConnection()
+			accountID := models.AccID(uuid.New())
+
+			file := client.tokenFileForAccount(accountID)
+			Expect(filepath.Dir(file)).To(Equal(dir))
+
+			Expect(client.saveTokenForAccount(accountID, &oauth2.Token{AccessToken: "tok"})).To(Succeed())
+
+			entries, err := os.ReadDir(dir)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(entries).To(HaveLen(1))
+
+			tok, err := client.tokenFromFileForAccount(accountID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tok.AccessToken).To(Equal("tok"))
 		})
 	})
 
