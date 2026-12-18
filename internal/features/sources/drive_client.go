@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/config"
@@ -22,6 +24,13 @@ import (
 	"google.golang.org/api/option"
 )
 
+// driveCacheRetryCooldown bounds how often a failed cache initialization is
+// retried: after a transient Drive error the next call tries again, but at
+// most once per cooldown. This prevents a single transient error from
+// poisoning the cache for the lifetime of the connection (which the old
+// sync.Once approach did: a failed first listing was cached as empty forever).
+const driveCacheRetryCooldown = time.Minute
+
 // driveRecipes is a cache for recipes from Drive. It implements SourceRecipes:
 // it only ever holds the recipes of the account it was created for, so no
 // owner scoping is needed (see SourceRecipes in source.go).
@@ -29,12 +38,16 @@ type driveRecipes struct {
 	driveService *drive.Service
 	pictures     map[models.RecipeID]map[string]*models.RecipePicture
 	recipes      []*models.Recipe
-	initializer  sync.Once
+	mu           sync.Mutex
+	loaded       bool
+	lastFailedAt time.Time
 }
 
 func newDriveRecipes(driveService *drive.Service) *driveRecipes {
 	return &driveRecipes{
 		driveService: driveService,
+		recipes:      []*models.Recipe{},
+		pictures:     map[models.RecipeID]map[string]*models.RecipePicture{},
 	}
 }
 
@@ -78,15 +91,25 @@ func (r *driveRecipes) Pictures(id models.RecipeID) map[string]*models.RecipePic
 }
 
 func (r *driveRecipes) ensureCache() {
-	r.initializer.Do(func() {
-		fileList, err := getRecipesList(r.driveService)
-		if err != nil {
-			log.WithError(err).Error("Could not list recipes from drive")
-			r.recipes, r.pictures = []*models.Recipe{}, map[models.RecipeID]map[string]*models.RecipePicture{}
-			return
-		}
-		r.recipes, r.pictures = cacheDriveRecipesFromFiles(r.driveService, fileList)
-	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.loaded {
+		return
+	}
+	// After a failed initialization, retry at most once per cooldown so a
+	// transient Drive error does not block every call but also does not
+	// hammer the API.
+	if !r.lastFailedAt.IsZero() && time.Since(r.lastFailedAt) < driveCacheRetryCooldown {
+		return
+	}
+	fileList, err := getRecipesList(r.driveService)
+	if err != nil {
+		log.WithError(err).Error("Could not list recipes from drive")
+		r.lastFailedAt = time.Now()
+		return
+	}
+	r.recipes, r.pictures = cacheDriveRecipesFromFiles(r.driveService, fileList)
+	r.loaded = true
 }
 
 // Num recipes that are found in Drive
@@ -130,15 +153,12 @@ type DriveClient struct {
 	mu             sync.Mutex
 }
 
+// driveSourceID is the fixed source ID of the Google Drive source client
+var driveSourceID = SourceID(uuid.MustParse("9647df42-737e-412d-bfb6-0c95c71f8218"))
+
 // ID of this SourceClient
 func (c *DriveClient) ID() SourceID {
-	id, err := uuid.Parse("9647df42-737e-412d-bfb6-0c95c71f8218")
-
-	if err != nil {
-		return SourceID(uuid.Nil)
-	}
-
-	return SourceID(id)
+	return driveSourceID
 }
 
 // Name of this SourceClient
@@ -162,15 +182,21 @@ func (c *DriveClient) RecipesForAccount(accountID models.AccID) SourceRecipes {
 	return nil
 }
 
+// tokenForAccount returns the account's cached token (nil when absent). It
+// holds the lock only for the lookup, so callers can do disk/network work on
+// the result without blocking other accounts.
+func (c *DriveClient) tokenForAccount(accountID models.AccID) *oauth2.Token {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.accountTokens[accountID]
+}
+
 // RefreshForAccount refreshes the account's OAuth token when it is expired or
 // invalid, persists it (encrypted) and updates the cached connection.
 // Returns an error if the account has no connection at all.
 func (c *DriveClient) RefreshForAccount(accountID models.AccID) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	tok, ok := c.accountTokens[accountID]
-	if !ok || tok == nil {
+	tok := c.tokenForAccount(accountID)
+	if tok == nil {
 		// Fall back to the persisted (encrypted) token file
 		var err error
 		tok, err = c.tokenFromFileForAccount(accountID)
@@ -187,6 +213,8 @@ func (c *DriveClient) RefreshForAccount(accountID models.AccID) error {
 	if err != nil {
 		return err
 	}
+	// Token refresh is network I/O: keep it outside the client lock so other
+	// accounts are not blocked while Google is slow.
 	newTok, err := accountConfig.TokenSource(context.Background(), tok).Token()
 	if err != nil {
 		return fmt.Errorf("could not refresh token for account: %w", err)
@@ -194,7 +222,6 @@ func (c *DriveClient) RefreshForAccount(accountID models.AccID) error {
 	if err := c.saveTokenForAccount(accountID, newTok); err != nil {
 		return err
 	}
-	c.accountTokens[accountID] = newTok
 	return c.configureDriveConnectionForAccount(accountConfig, accountID, newTok)
 }
 
@@ -208,18 +235,19 @@ func (c *DriveClient) ExportRecipesForAccount(accountID models.AccID, recipes []
 // DisconnectAccount revokes the account's token at Google and removes the
 // connection (memory + token file) for the given account
 func (c *DriveClient) DisconnectAccount(accountID models.AccID) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	// Revoke the token at the provider before dropping it locally (best effort)
-	if tok, ok := c.accountTokens[accountID]; ok && tok != nil {
+	// Revoke the token at the provider before dropping it locally (best
+	// effort). The revocation is network I/O, so it runs without the client
+	// lock.
+	if tok := c.tokenForAccount(accountID); tok != nil {
 		if err := revokeOAuthToken(tok); err != nil {
 			log.WithError(err).Warn("Could not revoke Drive token at Google; continuing with local disconnect")
 		}
 	}
 
+	c.mu.Lock()
 	delete(c.accountRecipes, accountID)
 	delete(c.accountTokens, accountID)
+	c.mu.Unlock()
 
 	// Remove the token file for this account
 	err := os.Remove(c.tokenFileForAccount(accountID))
@@ -250,13 +278,12 @@ func (c *DriveClient) ConnectedForAccount(accountID models.AccID) bool {
 // Per-account connections use the minimal drive.file scope (data minimization)
 // instead of the full Drive scope used by the global source.
 func (c *DriveClient) ConnectOAuthForAccount(accountID models.AccID, code string) (err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	accountConfig, err := c.oAuthLoginConfigForAccount()
 	if err != nil {
 		return err
 	}
+	// Code exchange is network I/O: keep it outside the client lock so other
+	// accounts are not blocked while Google is slow.
 	tok, err := c.getTokenForAccount(accountConfig, accountID, code)
 	if err != nil {
 		return err
@@ -280,6 +307,8 @@ func (c *DriveClient) configureDriveConnectionForAccount(accountConfig *oauth2.C
 	if err != nil {
 		return err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.accountRecipes[accountID] = newDriveRecipes(service)
 	c.accountTokens[accountID] = token
 	return nil
@@ -294,11 +323,11 @@ func (c *DriveClient) oAuthLoginConfigForAccount() (*oauth2.Config, error) {
 		return nil, err
 	}
 
-	config, err := google.ConfigFromJSON(b, drive.DriveFileScope)
+	cfg, err := google.ConfigFromJSON(b, drive.DriveFileScope)
 	if err != nil {
 		return nil, err
 	}
-	return config, nil
+	return cfg, nil
 }
 
 func (c *DriveClient) tokenFileForAccount(accountID models.AccID) string {
@@ -318,6 +347,9 @@ func (c *DriveClient) tokenFromFileForAccount(accountID models.AccID) (*oauth2.T
 	return readTokenFile(c.tokenFileForAccount(accountID))
 }
 
+// revokeTimeout bounds the best-effort token revocation call
+const revokeTimeout = 10 * time.Second
+
 // revokeOAuthToken revokes the token at Google (best effort)
 func revokeOAuthToken(tok *oauth2.Token) error {
 	token := tok.RefreshToken
@@ -327,8 +359,14 @@ func revokeOAuthToken(tok *oauth2.Token) error {
 	if token == "" {
 		return nil
 	}
-	// #nosec G107 -- constant URL
-	resp, err := http.PostForm("https://oauth2.googleapis.com/revoke", url.Values{"token": {token}})
+	ctx, cancel := context.WithTimeout(context.Background(), revokeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://oauth2.googleapis.com/revoke", strings.NewReader(url.Values{"token": {token}}.Encode())) // #nosec G107 -- constant URL
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"time"
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
 
@@ -21,17 +22,29 @@ import (
 // driveTestServer serves fake Drive API responses (files.list and
 // files.export) so the Drive client can be tested without Google.
 type driveTestServer struct {
-	rootPages   []*drive.FileList // pages of the root listing (folder search)
-	recipePages []*drive.FileList // pages of the recipes folder content
-	exportBody  string
-	exportCode  int
+	rootPages    []*drive.FileList // pages of the root listing (folder search)
+	recipePages  []*drive.FileList // pages of the recipes folder content
+	exportBody   string
+	exportCode   int
+	listStatus   int // non-zero: fail files.list with this status
+	listRequests int
 }
 
 func (ts *driveTestServer) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/export") {
-			w.WriteHeader(ts.exportCode)
+			code := ts.exportCode
+			if code == 0 {
+				code = http.StatusOK
+			}
+			w.WriteHeader(code)
 			_, _ = w.Write([]byte(ts.exportBody))
+			return
+		}
+
+		ts.listRequests++
+		if ts.listStatus != 0 {
+			http.Error(w, "list failed", ts.listStatus)
 			return
 		}
 
@@ -155,6 +168,49 @@ var _ = Describe("DriveClient", func() {
 				_, err := getRecipesList(newTestDriveService(ts.handler()))
 				Expect(err).To(MatchError(ContainSubstring(folderName)))
 			})
+		})
+	})
+
+	Context("driveRecipes cache", func() {
+		folderName := config.Config.GetString(DriveRecipesFolderNameCfg)
+
+		It("retries a failed cache initialization instead of poisoning the cache", func() {
+			ts := &driveTestServer{listStatus: http.StatusInternalServerError}
+			r := newDriveRecipes(newTestDriveService(ts.handler()))
+
+			Expect(r.List()).To(BeEmpty())
+			Expect(ts.listRequests).To(Equal(1))
+
+			// Within the cooldown the failure is not retried on every call
+			r.List()
+			r.Num()
+			Expect(ts.listRequests).To(Equal(1))
+
+			// Once the cooldown has passed, the next call retries
+			r.lastFailedAt = time.Now().Add(-driveCacheRetryCooldown - time.Second)
+			r.List()
+			Expect(ts.listRequests).To(Equal(2))
+		})
+
+		It("caches a successful listing and does not re-fetch", func() {
+			// A minimal document the parser accepts: a title, the configured
+			// instructions heading (which moves the parser into the
+			// description state required at EOF) and some steps.
+			instructionTitle := config.Config.GetString(DriveRecipeInstructionsTitle)
+			ts := &driveTestServer{
+				rootPages:   []*drive.FileList{{Files: []*drive.File{{Id: "folder-1", Name: folderName}}}},
+				recipePages: []*drive.FileList{{Files: []*drive.File{{Id: "recipe-1", Name: "One"}}}},
+				exportBody:  "<html><body><p>My Recipe</p><h1>" + instructionTitle + "</h1><p>Steps</p></html>",
+			}
+			r := newDriveRecipes(newTestDriveService(ts.handler()))
+
+			Expect(r.List()).To(HaveLen(1))
+			Expect(r.Pictures(r.List()[0].ID)).To(BeNil())
+			Expect(ts.listRequests).To(Equal(2)) // root page + folder content
+
+			// Further reads are served from the cache
+			Expect(r.List()).To(HaveLen(1))
+			Expect(ts.listRequests).To(Equal(2))
 		})
 	})
 
