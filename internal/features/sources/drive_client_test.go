@@ -1,13 +1,87 @@
-/*
- * MIT License - see LICENSE file for details
- */
+// SPDX-License-Identifier: MIT
 
 package sources
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+
+	"github.com/ottenwbe/recipes-manager/internal/config"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/api/drive/v3"
+	"google.golang.org/api/option"
 )
+
+// driveTestServer serves fake Drive API responses (files.list and
+// files.export) so the Drive client can be tested without Google.
+type driveTestServer struct {
+	rootPages   []*drive.FileList // pages of the root listing (folder search)
+	recipePages []*drive.FileList // pages of the recipes folder content
+	exportBody  string
+	exportCode  int
+}
+
+func (ts *driveTestServer) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/export") {
+			w.WriteHeader(ts.exportCode)
+			_, _ = w.Write([]byte(ts.exportBody))
+			return
+		}
+
+		query := r.URL.Query()
+		pages := ts.rootPages
+		if query.Get("q") != "" {
+			pages = ts.recipePages
+		}
+
+		// The first page is requested without a pageToken; subsequent pages
+		// carry the NextPageToken of the page before them.
+		page := selectPage(pages, query.Get("pageToken"))
+		if page == nil {
+			http.Error(w, "unknown page token", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	})
+}
+
+// selectPage returns the page requested via its token: the first page for an
+// empty token, otherwise the page following the one whose NextPageToken was
+// sent by the client.
+func selectPage(pages []*drive.FileList, wantToken string) *drive.FileList {
+	if wantToken == "" {
+		if len(pages) > 0 {
+			return pages[0]
+		}
+		return nil
+	}
+	for i, p := range pages {
+		if p.NextPageToken == wantToken && i+1 < len(pages) {
+			return pages[i+1]
+		}
+	}
+	return nil
+}
+
+// newTestDriveService returns a drive.Service talking to the given handler
+// instead of Google.
+func newTestDriveService(handler http.Handler) *drive.Service {
+	server := httptest.NewServer(handler)
+	GinkgoT().Cleanup(server.Close)
+	srv, err := drive.NewService(context.Background(),
+		option.WithHTTPClient(server.Client()),
+		option.WithEndpoint(server.URL))
+	Expect(err).ToNot(HaveOccurred())
+	return srv
+}
 
 var _ = Describe("DriveClient", func() {
 	Context("OpenNewGoogleDriveConnection", func() {
@@ -20,5 +94,88 @@ var _ = Describe("DriveClient", func() {
 			Expect(client).ToNot(BeNil())
 		})
 
+	})
+
+	Context("getRecipesList", func() {
+		// Use the configured folder name in the fixtures instead of mutating
+		// the global config, so no spec state can leak (AGENTS.md rules).
+		folderName := config.Config.GetString(DriveRecipesFolderNameCfg)
+		otherName := folderName + " (other)"
+
+		Context("pagination", func() {
+			It("aggregates recipes across all pages of the folder", func() {
+				ts := &driveTestServer{
+					rootPages: []*drive.FileList{
+						{Files: []*drive.File{{Id: "folder-1", Name: folderName}}},
+					},
+					recipePages: []*drive.FileList{
+						{
+							Files:         []*drive.File{{Id: "recipe-1", Name: "One"}, {Id: "recipe-2", Name: "Two"}},
+							NextPageToken: "page-2",
+						},
+						{
+							Files: []*drive.File{{Id: "recipe-3", Name: "Three"}, {Id: "recipe-4", Name: "Four"}},
+						},
+					},
+				}
+
+				list, err := getRecipesList(newTestDriveService(ts.handler()))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(list.Files).To(HaveLen(4))
+				Expect(list.Files[0].Id).To(Equal("recipe-1"))
+				Expect(list.Files[3].Id).To(Equal("recipe-4"))
+			})
+
+			It("finds the recipes folder on a later page of the root listing", func() {
+				ts := &driveTestServer{
+					rootPages: []*drive.FileList{
+						{
+							Files:         []*drive.File{{Id: "other-1", Name: otherName}},
+							NextPageToken: "page-2",
+						},
+						{Files: []*drive.File{{Id: "folder-1", Name: folderName}}},
+					},
+					recipePages: []*drive.FileList{
+						{Files: []*drive.File{{Id: "recipe-1", Name: "One"}}},
+					},
+				}
+
+				list, err := getRecipesList(newTestDriveService(ts.handler()))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(list.Files).To(HaveLen(1))
+			})
+
+			It("returns an error when the recipes folder does not exist", func() {
+				ts := &driveTestServer{
+					rootPages: []*drive.FileList{
+						{Files: []*drive.File{{Id: "other-1", Name: otherName}}},
+					},
+				}
+
+				_, err := getRecipesList(newTestDriveService(ts.handler()))
+				Expect(err).To(MatchError(ContainSubstring(folderName)))
+			})
+		})
+	})
+
+	Context("downloadHTML", func() {
+		It("returns an error instead of panicking when the export fails", func() {
+			ts := &driveTestServer{exportCode: http.StatusInternalServerError}
+
+			reader, err := downloadHTML(newTestDriveService(ts.handler()), "broken-file")
+			Expect(err).To(HaveOccurred())
+			Expect(reader).To(BeNil())
+		})
+
+		It("returns the exported html body", func() {
+			ts := &driveTestServer{exportCode: http.StatusOK, exportBody: "<html><body>Recipe</body></html>"}
+
+			reader, err := downloadHTML(newTestDriveService(ts.handler()), "file-1")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reader).ToNot(BeNil())
+			content, readErr := io.ReadAll(reader)
+			Expect(readErr).ToNot(HaveOccurred())
+			Expect(string(content)).To(Equal("<html><body>Recipe</body></html>"))
+		})
 	})
 })

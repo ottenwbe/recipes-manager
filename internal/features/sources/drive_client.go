@@ -339,40 +339,65 @@ func revokeOAuthToken(tok *oauth2.Token) error {
 	return nil
 }
 
-// getRecipesList returns the files in the configured recipes folder.
+// drivePageSize is the page size used for all Drive list calls
+const drivePageSize = 100
+
+// findRecipesFolderID searches the account's Drive for the configured recipes
+// folder, paginating through all pages until it is found.
+func findRecipesFolderID(srv *drive.Service) (string, error) {
+	recipesFolderName := config.Config.GetString(DriveRecipesFolderNameCfg)
+	pageToken := ""
+	for {
+		call := srv.Files.List().PageSize(drivePageSize)
+		if pageToken != "" {
+			call = call.PageToken(pageToken)
+		}
+		r, err := call.Do()
+		if err != nil {
+			return "", fmt.Errorf("unable to retrieve files from drive: %w", err)
+		}
+		for _, k := range r.Files {
+			if k.Name == recipesFolderName {
+				return k.Id, nil
+			}
+		}
+		if r.NextPageToken == "" {
+			return "", fmt.Errorf("recipes folder %q not found in drive", recipesFolderName)
+		}
+		pageToken = r.NextPageToken
+	}
+}
+
+// getRecipesList returns all files in the configured recipes folder.
+// It paginates through every page of the folder, so accounts with more
+// recipes than a single Drive page are listed completely.
 // It returns an error instead of killing the process (no log.Fatal in
 // request paths) and terminates when the folder is not found.
 func getRecipesList(srv *drive.Service) (*drive.FileList, error) {
-	r, err := srv.Files.List().PageSize(10).OrderBy("folder").Do()
+	recipesID, err := findRecipesFolderID(srv)
 	if err != nil {
-		return nil, fmt.Errorf("unable to retrieve files from drive: %w", err)
+		return nil, err
 	}
 
-	recipesFolderName := config.Config.GetString(DriveRecipesFolderNameCfg)
-	recipesID := ""
-	for len(recipesID) == 0 {
-		for _, k := range r.Files {
-			if k.Name == recipesFolderName {
-				recipesID = k.Id
-			}
+	result := &drive.FileList{}
+	pageToken := ""
+	for {
+		call := srv.Files.List().Q(fmt.Sprintf("'%s' in parents", recipesID)).PageSize(drivePageSize)
+		if pageToken != "" {
+			call = call.PageToken(pageToken)
 		}
-
-		if len(recipesID) == 0 {
-			if len(r.NextPageToken) == 0 {
-				return nil, fmt.Errorf("recipes folder %q not found in drive", recipesFolderName)
-			}
-			r, err = srv.Files.List().PageToken(r.NextPageToken).PageSize(100).OrderBy("folder").Do()
-			if err != nil {
-				return nil, fmt.Errorf("unable to retrieve next files: %w", err)
-			}
+		r, err := call.Do()
+		if err != nil {
+			return nil, fmt.Errorf("unable to retrieve recipes folder: %w", err)
 		}
-	}
-	r1, err := srv.Files.List().Q(fmt.Sprintf("'%v' in parents", recipesID)).Do()
-	if err != nil {
-		return nil, fmt.Errorf("unable to retrieve recipes folder: %w", err)
+		result.Files = append(result.Files, r.Files...)
+		if r.NextPageToken == "" {
+			break
+		}
+		pageToken = r.NextPageToken
 	}
 
-	return r1, nil
+	return result, nil
 }
 
 func downloadHTML(srv *drive.Service, id string) (io.Reader, error) {
@@ -382,9 +407,12 @@ func downloadHTML(srv *drive.Service, id string) (io.Reader, error) {
 	child, err := srv.Files.Export(id, "text/html").Download()
 	if err != nil {
 		log.WithError(err).WithField("file", id).Error("Unable to download file")
+		// Do not touch child.Body here: on error the response is nil and
+		// dereferencing it would panic the request path.
+		return nil, err
 	}
 
-	return child.Body, err
+	return child.Body, nil
 }
 
 // IsDriveEnabled checks if the google drive integration is enabled
