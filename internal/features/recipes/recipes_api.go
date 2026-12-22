@@ -249,6 +249,7 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 // @Param owner query string false "Filter by owner account id (UUID)"
 // @Produce json
 // @Success 200 {object} models.RecipeList
+// @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Router /recipes [get]
 func (rAPI *API) getRecipes(c *server.APICallContext) {
@@ -260,7 +261,12 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 
 	query := c.Request.URL.Query()
 
-	searchFilter := extractSearchFilter(query)
+	searchFilter, err := extractSearchFilter(query)
+	if err != nil {
+		log.WithError(err).Warn("Invalid search query parameter")
+		c.JSON(http.StatusBadRequest, server.H{"error": "invalid owner parameter"})
+		return
+	}
 
 	debugFilterJSON, _ := json.Marshal(searchFilter)
 	log.WithField("json", string(debugFilterJSON)).Debug("Get Recipes")
@@ -563,24 +569,30 @@ func extractIngredientSearchArray(query url.Values) []string {
 	return query[INGREDIENT]
 }
 
-func extractSearchFilter(query url.Values) *models.RecipeSearchFilter {
+func extractSearchFilter(query url.Values) (*models.RecipeSearchFilter, error) {
+	owner, err := extractOwner(query)
+	if err != nil {
+		return nil, err
+	}
 	return &models.RecipeSearchFilter{
 		Ingredient:  extractIngredientSearchArray(query),
 		Name:        extractSearchString(query, NAME),
 		Description: extractSearchString(query, DESCRIPTION),
-		Owner:       extractOwner(query),
-	}
+		Owner:       owner,
+	}, nil
 }
 
-func extractOwner(query url.Values) models.AccID {
+// extractOwner parses the optional "owner" query parameter. It returns the
+// nil UUID when the parameter is absent, and an error when it is present but
+// not a valid UUID — callers turn that into a 400 response.
+func extractOwner(query url.Values) (models.AccID, error) {
 	owner := extractSearchString(query, OWNER)
 	if owner == "" {
-		return models.AccID(uuid.Nil)
+		return models.AccID(uuid.Nil), nil
 	}
 	id, err := uuid.Parse(owner)
 	if err != nil {
-		log.WithError(err).Error("Could not parse owner query parameter")
-		return models.AccID(uuid.Nil)
+		return models.AccID(uuid.Nil), fmt.Errorf("invalid owner value %q", owner)
 	}
-	return models.AccID(id)
+	return models.AccID(id), nil
 }

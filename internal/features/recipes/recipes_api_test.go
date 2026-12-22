@@ -85,6 +85,12 @@ var _ = Describe("recipesAPI", func() {
 	})
 
 	Context("List Recipes", func() {
+		It("returns 400 when owner is not a uuid", func() {
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?owner=not-a-uuid")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(400))
+		})
+
 		It("should be able to filter by name", func() {
 
 			createRandomRecipes(5, recipes)
