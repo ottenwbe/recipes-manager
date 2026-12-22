@@ -58,6 +58,10 @@ const (
 // owner scoping is needed (see SourceRecipes in source.go).
 type driveRecipes struct {
 	driveService *drive.Service
+	// folderID is the persisted Drive folder ID of the account's recipes
+	// folder (account source config "folderId"). Empty falls back to the
+	// name-based lookup.
+	folderID     string
 	mu           sync.Mutex // guards recipes, pictures, loaded, lastFailedAt
 	loadMu       sync.Mutex // serializes cache loads; held during network I/O
 	pictures     map[models.RecipeID]map[string]*models.RecipePicture
@@ -66,9 +70,10 @@ type driveRecipes struct {
 	lastFailedAt time.Time
 }
 
-func newDriveRecipes(driveService *drive.Service) *driveRecipes {
+func newDriveRecipes(driveService *drive.Service, folderID string) *driveRecipes {
 	return &driveRecipes{
 		driveService: driveService,
+		folderID:     folderID,
 		recipes:      []*models.Recipe{},
 		pictures:     map[models.RecipeID]map[string]*models.RecipePicture{},
 	}
@@ -163,7 +168,7 @@ func (r *driveRecipes) ensureCache() {
 	}
 	r.mu.Unlock()
 
-	fileList, err := getRecipesList(r.driveService)
+	fileList, err := getRecipesList(r.driveService, r.folderID)
 	if err != nil {
 		log.WithError(err).Error("Could not list recipes from drive")
 		r.mu.Lock()
@@ -207,7 +212,7 @@ const (
 func init() {
 	config.Config.SetDefault(DriveEnabledCfg, false)
 	config.Config.SetDefault(DriveConnectionSecretCfg, "client_secret.json")
-	config.Config.SetDefault(DriveRecipesFolderNameCfg, "Rezepte Test")
+	config.Config.SetDefault(DriveRecipesFolderNameCfg, "Recipes Manager Import")
 	config.Config.SetDefault(LocalEnabledCfg, true)
 	config.Config.SetDefault(LocalDefaultDirectoryCfg, "data/local")
 }
@@ -217,6 +222,7 @@ func init() {
 type DriveClient struct {
 	accountRecipes map[models.AccID]SourceRecipes
 	accountTokens  map[models.AccID]*oauth2.Token
+	accountFolders map[models.AccID]string
 	mu             sync.Mutex
 }
 
@@ -332,7 +338,33 @@ func OpenNewGoogleDriveConnection() *DriveClient {
 	return &DriveClient{
 		accountRecipes: make(map[models.AccID]SourceRecipes),
 		accountTokens:  make(map[models.AccID]*oauth2.Token),
+		accountFolders: make(map[models.AccID]string),
 	}
+}
+
+// SetRecipesFolderForAccount records the Drive folder ID used for the
+// account's recipes source (from the persisted account source config).
+func (c *DriveClient) SetRecipesFolderForAccount(accountID models.AccID, folderID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.accountFolders[accountID] = folderID
+}
+
+// folderForAccount returns the account's persisted recipes folder ID ("" if none)
+func (c *DriveClient) folderForAccount(accountID models.AccID) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.accountFolders[accountID]
+}
+
+// ResolveRecipesFolderForAccount looks up the recipes folder by its configured
+// name and returns the folder ID. Used once at connect time to persist the ID.
+func (c *DriveClient) ResolveRecipesFolderForAccount(accountID models.AccID) (string, error) {
+	dr, ok := c.RecipesForAccount(accountID).(*driveRecipes)
+	if !ok || dr == nil {
+		return "", errors.New("drive source not connected for account")
+	}
+	return findRecipesFolderByName(dr.driveService)
 }
 
 // ConnectedForAccount returns true if there is a connection established to Drive for the given account
@@ -415,7 +447,7 @@ func (c *DriveClient) configureDriveConnectionForAccount(accountConfig *oauth2.C
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.accountRecipes[accountID] = newDriveRecipes(service)
+	c.accountRecipes[accountID] = newDriveRecipes(service, c.accountFolders[accountID])
 	c.accountTokens[accountID] = token
 	return nil
 }
@@ -497,42 +529,76 @@ func revokeOAuthToken(tok *oauth2.Token) error {
 // drivePageSize is the page size used for all Drive list calls
 const drivePageSize = 100
 
-// findRecipesFolderID searches the account's Drive for the configured recipes
-// folder, paginating through all pages until it is found.
-func findRecipesFolderID(srv *drive.Service) (string, error) {
+// driveFolderMimeType is the Drive MIME type of folders
+const driveFolderMimeType = "application/vnd.google-apps.folder"
+
+// resolveRecipesFolderID returns the Drive folder ID of the account's recipes
+// folder. When folderID is set (persisted in the account source config at
+// connect time), it is verified to still be a non-trashed folder. Otherwise the
+// folder is looked up by its configured name.
+func resolveRecipesFolderID(srv *drive.Service, folderID string) (string, error) {
+	if folderID != "" {
+		f, err := srv.Files.Get(folderID).Fields("id,name,mimeType,trashed").Do()
+		if err != nil {
+			return "", fmt.Errorf("configured recipes folder %q is not accessible: %w", folderID, err)
+		}
+		if f.MimeType != driveFolderMimeType || f.Trashed {
+			return "", fmt.Errorf("configured recipes folder %q (%s) is not a folder or is trashed", folderID, f.Name)
+		}
+		return f.Id, nil
+	}
+	return findRecipesFolderByName(srv)
+}
+
+// findRecipesFolderByName searches the account's Drive for a folder with the
+// configured name. The query is restricted to non-trashed folders so a
+// same-named regular file can never be mistaken for the recipes folder; an
+// ambiguous name (several matching folders) is an error, not first-match-wins.
+func findRecipesFolderByName(srv *drive.Service) (string, error) {
 	recipesFolderName := config.Config.GetString(DriveRecipesFolderNameCfg)
+	escapedName := strings.ReplaceAll(recipesFolderName, "'", "\\'")
+	q := fmt.Sprintf("mimeType = '%s' and trashed = false and name = '%s'", driveFolderMimeType, escapedName)
+
+	var matches []string
 	pageToken := ""
 	for page := 0; ; page++ {
 		if page >= maxDriveListPages {
-			return "", fmt.Errorf("drive root listing exceeded %d pages", maxDriveListPages)
+			return "", fmt.Errorf("drive folder search exceeded %d pages", maxDriveListPages)
 		}
-		call := srv.Files.List().PageSize(drivePageSize)
+		call := srv.Files.List().Q(q).PageSize(drivePageSize)
 		if pageToken != "" {
 			call = call.PageToken(pageToken)
 		}
 		r, err := call.Do()
 		if err != nil {
-			return "", fmt.Errorf("unable to retrieve files from drive: %w", err)
+			return "", fmt.Errorf("unable to search for recipes folder in drive: %w", err)
 		}
-		for _, k := range r.Files {
-			if k.Name == recipesFolderName {
-				return k.Id, nil
-			}
+		for _, f := range r.Files {
+			matches = append(matches, f.Id)
 		}
 		if r.NextPageToken == "" {
-			return "", fmt.Errorf("recipes folder %q not found in drive", recipesFolderName)
+			break
 		}
 		pageToken = r.NextPageToken
 	}
+
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("recipes folder %q not found in drive", recipesFolderName)
+	case 1:
+		return matches[0], nil
+	default:
+		return "", fmt.Errorf("recipes folder name %q is ambiguous: %d folders match", recipesFolderName, len(matches))
+	}
 }
 
-// getRecipesList returns all files in the configured recipes folder.
+// getRecipesList returns all files in the resolved recipes folder.
 // It paginates through every page of the folder, so accounts with more
 // recipes than a single Drive page are listed completely.
 // It returns an error instead of killing the process (no log.Fatal in
 // request paths) and terminates when the folder is not found.
-func getRecipesList(srv *drive.Service) (*drive.FileList, error) {
-	recipesID, err := findRecipesFolderID(srv)
+func getRecipesList(srv *drive.Service, folderID string) (*drive.FileList, error) {
+	recipesID, err := resolveRecipesFolderID(srv, folderID)
 	if err != nil {
 		return nil, err
 	}

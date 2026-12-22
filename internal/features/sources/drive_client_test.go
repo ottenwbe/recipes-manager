@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -25,15 +26,44 @@ import (
 	"google.golang.org/api/option"
 )
 
-// driveTestServer serves fake Drive API responses (files.list and
+// driveTestServer serves fake Drive API responses (files.list, files.get and
 // files.export) so the Drive client can be tested without Google.
 type driveTestServer struct {
-	rootPages    []*drive.FileList // pages of the root listing (folder search)
-	recipePages  []*drive.FileList // pages of the recipes folder content
+	rootPages    []*drive.FileList      // pages of the root listing (folder search)
+	recipePages  []*drive.FileList      // pages of the recipes folder content
+	filesByID    map[string]*drive.File // files.get by ID
 	exportBody   string
 	exportCode   int
 	listStatus   int // non-zero: fail files.list with this status
 	listRequests int
+	getRequests  int
+}
+
+// nameFromQuery extracts the name = '...' literal from a Drive query string.
+var nameFromQuery = regexp.MustCompile(`name = '((?:[^'\\]|\\.)*)'`)
+
+func queryName(q string) string {
+	m := nameFromQuery.FindStringSubmatch(q)
+	if m == nil {
+		return ""
+	}
+	return strings.ReplaceAll(m[1], `\'`, "'")
+}
+
+// filterFolderPages emulates the server-side folder query (mimeType folder,
+// not trashed, name match) page by page, preserving page tokens.
+func filterFolderPages(pages []*drive.FileList, name string) []*drive.FileList {
+	out := make([]*drive.FileList, len(pages))
+	for i, p := range pages {
+		filtered := &drive.FileList{NextPageToken: p.NextPageToken}
+		for _, f := range p.Files {
+			if f.MimeType == driveFolderMimeType && !f.Trashed && (name == "" || f.Name == name) {
+				filtered.Files = append(filtered.Files, f)
+			}
+		}
+		out[i] = filtered
+	}
+	return out
 }
 
 func (ts *driveTestServer) handler() http.Handler {
@@ -48,6 +78,20 @@ func (ts *driveTestServer) handler() http.Handler {
 			return
 		}
 
+		// files.get: .../files/{id}
+		if strings.Contains(r.URL.Path, "/files/") {
+			ts.getRequests++
+			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/files/")+len("/files/"):]
+			if f, ok := ts.filesByID[id]; ok {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(f)
+				return
+			}
+			http.Error(w, "file not found", http.StatusNotFound)
+			return
+		}
+
+		// files.list
 		ts.listRequests++
 		if ts.listStatus != 0 {
 			http.Error(w, "list failed", ts.listStatus)
@@ -55,9 +99,12 @@ func (ts *driveTestServer) handler() http.Handler {
 		}
 
 		query := r.URL.Query()
+		q := query.Get("q")
 		pages := ts.rootPages
-		if query.Get("q") != "" {
+		if strings.Contains(q, "in parents") {
 			pages = ts.recipePages
+		} else {
+			pages = filterFolderPages(ts.rootPages, queryName(q))
 		}
 
 		// The first page is requested without a pageToken; subsequent pages
@@ -125,7 +172,7 @@ var _ = Describe("DriveClient", func() {
 			It("aggregates recipes across all pages of the folder", func() {
 				ts := &driveTestServer{
 					rootPages: []*drive.FileList{
-						{Files: []*drive.File{{Id: "folder-1", Name: folderName}}},
+						{Files: []*drive.File{{Id: "folder-1", Name: folderName, MimeType: driveFolderMimeType}}},
 					},
 					recipePages: []*drive.FileList{
 						{
@@ -138,7 +185,7 @@ var _ = Describe("DriveClient", func() {
 					},
 				}
 
-				list, err := getRecipesList(newTestDriveService(ts.handler()))
+				list, err := getRecipesList(newTestDriveService(ts.handler()), "")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(list.Files).To(HaveLen(4))
 				Expect(list.Files[0].Id).To(Equal("recipe-1"))
@@ -152,14 +199,14 @@ var _ = Describe("DriveClient", func() {
 							Files:         []*drive.File{{Id: "other-1", Name: otherName}},
 							NextPageToken: "page-2",
 						},
-						{Files: []*drive.File{{Id: "folder-1", Name: folderName}}},
+						{Files: []*drive.File{{Id: "folder-1", Name: folderName, MimeType: driveFolderMimeType}}},
 					},
 					recipePages: []*drive.FileList{
 						{Files: []*drive.File{{Id: "recipe-1", Name: "One"}}},
 					},
 				}
 
-				list, err := getRecipesList(newTestDriveService(ts.handler()))
+				list, err := getRecipesList(newTestDriveService(ts.handler()), "")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(list.Files).To(HaveLen(1))
 			})
@@ -171,9 +218,91 @@ var _ = Describe("DriveClient", func() {
 					},
 				}
 
-				_, err := getRecipesList(newTestDriveService(ts.handler()))
+				_, err := getRecipesList(newTestDriveService(ts.handler()), "")
 				Expect(err).To(MatchError(ContainSubstring(folderName)))
 			})
+		})
+	})
+
+	Context("folder resolution", func() {
+		folderName := config.Config.GetString(DriveRecipesFolderNameCfg)
+
+		It("resolves a persisted folder ID directly without a name search", func() {
+			ts := &driveTestServer{
+				filesByID: map[string]*drive.File{
+					"folder-1": {Id: "folder-1", Name: folderName, MimeType: driveFolderMimeType},
+				},
+				recipePages: []*drive.FileList{
+					{Files: []*drive.File{{Id: "recipe-1", Name: "One"}}},
+				},
+			}
+
+			list, err := getRecipesList(newTestDriveService(ts.handler()), "folder-1")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(list.Files).To(HaveLen(1))
+			Expect(ts.getRequests).To(Equal(1))  // files.get for verification
+			Expect(ts.listRequests).To(Equal(1)) // only the folder-content list, no root search
+		})
+
+		It("rejects a persisted folder ID that is not a folder", func() {
+			ts := &driveTestServer{
+				filesByID: map[string]*drive.File{
+					"file-1": {Id: "file-1", Name: "doc", MimeType: "text/html"},
+				},
+			}
+			_, err := resolveRecipesFolderID(newTestDriveService(ts.handler()), "file-1")
+			Expect(err).To(MatchError(ContainSubstring("not a folder")))
+		})
+
+		It("rejects a persisted folder ID that is trashed or missing", func() {
+			ts := &driveTestServer{
+				filesByID: map[string]*drive.File{
+					"folder-trashed": {Id: "folder-trashed", Name: folderName, MimeType: driveFolderMimeType, Trashed: true},
+				},
+			}
+			srv := newTestDriveService(ts.handler())
+			_, err := resolveRecipesFolderID(srv, "folder-trashed")
+			Expect(err).To(MatchError(ContainSubstring("trashed")))
+			_, err = resolveRecipesFolderID(srv, "missing")
+			Expect(err).To(MatchError(ContainSubstring("not accessible")))
+		})
+
+		It("ignores same-named non-folder files in the name search", func() {
+			ts := &driveTestServer{
+				rootPages: []*drive.FileList{
+					{Files: []*drive.File{{Id: "file-1", Name: folderName, MimeType: "text/html"}}},
+				},
+			}
+			_, err := findRecipesFolderByName(newTestDriveService(ts.handler()))
+			Expect(err).To(MatchError(ContainSubstring("not found")))
+		})
+
+		It("fails the name search when the folder name is ambiguous", func() {
+			ts := &driveTestServer{
+				rootPages: []*drive.FileList{
+					{Files: []*drive.File{
+						{Id: "folder-1", Name: folderName, MimeType: driveFolderMimeType},
+						{Id: "folder-2", Name: folderName, MimeType: driveFolderMimeType},
+					}},
+				},
+			}
+			_, err := findRecipesFolderByName(newTestDriveService(ts.handler()))
+			Expect(err).To(MatchError(ContainSubstring("ambiguous")))
+		})
+
+		It("resolves the folder ID via the client for a connected account", func() {
+			ts := &driveTestServer{
+				rootPages: []*drive.FileList{
+					{Files: []*drive.File{{Id: "folder-1", Name: folderName, MimeType: driveFolderMimeType}}},
+				},
+			}
+			client := OpenNewGoogleDriveConnection()
+			accID := models.AccID(uuid.New())
+			client.accountRecipes[accID] = newDriveRecipes(newTestDriveService(ts.handler()), "")
+
+			id, err := client.ResolveRecipesFolderForAccount(accID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(id).To(Equal("folder-1"))
 		})
 	})
 
@@ -182,7 +311,7 @@ var _ = Describe("DriveClient", func() {
 
 		It("retries a failed cache initialization instead of poisoning the cache", func() {
 			ts := &driveTestServer{listStatus: http.StatusInternalServerError}
-			r := newDriveRecipes(newTestDriveService(ts.handler()))
+			r := newDriveRecipes(newTestDriveService(ts.handler()), "")
 
 			Expect(r.List()).To(BeEmpty())
 			Expect(ts.listRequests).To(Equal(1))
@@ -204,11 +333,11 @@ var _ = Describe("DriveClient", func() {
 			// description state required at EOF) and some steps.
 			instructionTitle := config.Config.GetString(DriveRecipeInstructionsTitle)
 			ts := &driveTestServer{
-				rootPages:   []*drive.FileList{{Files: []*drive.File{{Id: "folder-1", Name: folderName}}}},
+				rootPages:   []*drive.FileList{{Files: []*drive.File{{Id: "folder-1", Name: folderName, MimeType: driveFolderMimeType}}}},
 				recipePages: []*drive.FileList{{Files: []*drive.File{{Id: "recipe-1", Name: "One"}}}},
 				exportBody:  "<html><body><p>My Recipe</p><h1>" + instructionTitle + "</h1><p>Steps</p></html>",
 			}
-			r := newDriveRecipes(newTestDriveService(ts.handler()))
+			r := newDriveRecipes(newTestDriveService(ts.handler()), "")
 
 			Expect(r.List()).To(HaveLen(1))
 			Expect(r.Pictures(r.List()[0].ID)).To(BeNil())
@@ -222,11 +351,11 @@ var _ = Describe("DriveClient", func() {
 		It("loads the cache exactly once under concurrent reads", func() {
 			instructionTitle := config.Config.GetString(DriveRecipeInstructionsTitle)
 			ts := &driveTestServer{
-				rootPages:   []*drive.FileList{{Files: []*drive.File{{Id: "folder-1", Name: folderName}}}},
+				rootPages:   []*drive.FileList{{Files: []*drive.File{{Id: "folder-1", Name: folderName, MimeType: driveFolderMimeType}}}},
 				recipePages: []*drive.FileList{{Files: []*drive.File{{Id: "recipe-1", Name: "One"}}}},
 				exportBody:  "<html><body><p>My Recipe</p><h1>" + instructionTitle + "</h1><p>Steps</p></html>",
 			}
-			r := newDriveRecipes(newTestDriveService(ts.handler()))
+			r := newDriveRecipes(newTestDriveService(ts.handler()), "")
 
 			var wg sync.WaitGroup
 			for i := 0; i < 10; i++ {
