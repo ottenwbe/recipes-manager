@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -217,6 +218,29 @@ var _ = Describe("DriveClient", func() {
 			Expect(r.List()).To(HaveLen(1))
 			Expect(ts.listRequests).To(Equal(2))
 		})
+
+		It("loads the cache exactly once under concurrent reads", func() {
+			instructionTitle := config.Config.GetString(DriveRecipeInstructionsTitle)
+			ts := &driveTestServer{
+				rootPages:   []*drive.FileList{{Files: []*drive.File{{Id: "folder-1", Name: folderName}}}},
+				recipePages: []*drive.FileList{{Files: []*drive.File{{Id: "recipe-1", Name: "One"}}}},
+				exportBody:  "<html><body><p>My Recipe</p><h1>" + instructionTitle + "</h1><p>Steps</p></html>",
+			}
+			r := newDriveRecipes(newTestDriveService(ts.handler()))
+
+			var wg sync.WaitGroup
+			for i := 0; i < 10; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_ = r.List()
+				}()
+			}
+			wg.Wait()
+
+			Expect(r.List()).To(HaveLen(1))
+			Expect(ts.listRequests).To(Equal(2)) // one load only: root page + folder content
+		})
 	})
 
 	Context("token storage", func() {
@@ -247,6 +271,57 @@ var _ = Describe("DriveClient", func() {
 		})
 	})
 
+	Context("boundedTokenSource", func() {
+		newConfig := func(tokenURL string) *oauth2.Config {
+			return &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: tokenURL}}
+		}
+
+		It("returns a valid token without refreshing", func() {
+			valid := &oauth2.Token{AccessToken: "valid", Expiry: time.Now().Add(time.Hour)}
+			src := &boundedTokenSource{config: newConfig("http://127.0.0.1:1/token"), token: valid}
+
+			tok, err := src.Token()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tok.AccessToken).To(Equal("valid"))
+		})
+
+		It("refreshes an expired token once and reuses it", func() {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"access_token":"new-access","token_type":"Bearer","expires_in":3600}`))
+			}))
+			GinkgoT().Cleanup(server.Close)
+
+			expired := &oauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Hour)}
+			src := &boundedTokenSource{config: newConfig(server.URL), token: expired}
+
+			tok, err := src.Token()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tok.AccessToken).To(Equal("new-access"))
+
+			// The refreshed token is cached: no second refresh.
+			tok, err = src.Token()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tok.AccessToken).To(Equal("new-access"))
+			Expect(requests).To(Equal(1))
+		})
+
+		It("returns refresh errors", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "nope", http.StatusInternalServerError)
+			}))
+			GinkgoT().Cleanup(server.Close)
+
+			expired := &oauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Hour)}
+			src := &boundedTokenSource{config: newConfig(server.URL), token: expired}
+
+			_, err := src.Token()
+			Expect(err).To(HaveOccurred())
+		})
+	})
+
 	Context("downloadHTML", func() {
 		It("returns an error instead of panicking when the export fails", func() {
 			ts := &driveTestServer{exportCode: http.StatusInternalServerError}
@@ -265,6 +340,17 @@ var _ = Describe("DriveClient", func() {
 			content, readErr := io.ReadAll(reader)
 			Expect(readErr).ToNot(HaveOccurred())
 			Expect(string(content)).To(Equal("<html><body>Recipe</body></html>"))
+		})
+
+		It("rejects documents larger than the size cap instead of truncating them", func() {
+			ts := &driveTestServer{
+				exportCode: http.StatusOK,
+				exportBody: strings.Repeat("a", maxRecipeDocumentSize+1),
+			}
+
+			reader, err := downloadHTML(newTestDriveService(ts.handler()), "huge-file")
+			Expect(err).To(MatchError(ContainSubstring("maximum size")))
+			Expect(reader).To(BeNil())
 		})
 	})
 })

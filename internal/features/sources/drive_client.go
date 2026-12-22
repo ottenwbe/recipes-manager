@@ -3,6 +3,7 @@
 package sources
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -32,14 +33,35 @@ import (
 // sync.Once approach did: a failed first listing was cached as empty forever).
 const driveCacheRetryCooldown = time.Minute
 
+const (
+	// driveHTTPTimeout bounds every HTTP call of the Drive API client, so a
+	// stalled Google connection cannot hang request goroutines forever.
+	driveHTTPTimeout = 30 * time.Second
+	// driveOpTimeout bounds single OAuth operations (code exchange, refresh).
+	driveOpTimeout = 30 * time.Second
+	// maxRecipeDocumentSize caps a single exported HTML document (5 MiB) so
+	// a crafted document cannot exhaust memory or stall the cache load.
+	maxRecipeDocumentSize = 5 << 20
+	// maxFilesPerSync caps how many files of the recipes folder are
+	// downloaded per cache load.
+	maxFilesPerSync = 500
+	// maxDriveListPages caps files.list pagination (drivePageSize files per
+	// page), so a huge Drive folder cannot cause unbounded API calls.
+	maxDriveListPages = 100
+	// maxCachedPictureBytes caps the total base64 size of pictures retained
+	// in one account cache (100 MiB), on top of the per-recipe cap.
+	maxCachedPictureBytes = 100 << 20
+)
+
 // driveRecipes is a cache for recipes from Drive. It implements SourceRecipes:
 // it only ever holds the recipes of the account it was created for, so no
 // owner scoping is needed (see SourceRecipes in source.go).
 type driveRecipes struct {
 	driveService *drive.Service
+	mu           sync.Mutex // guards recipes, pictures, loaded, lastFailedAt
+	loadMu       sync.Mutex // serializes cache loads; held during network I/O
 	pictures     map[models.RecipeID]map[string]*models.RecipePicture
 	recipes      []*models.Recipe
-	mu           sync.Mutex
 	loaded       bool
 	lastFailedAt time.Time
 }
@@ -55,7 +77,14 @@ func newDriveRecipes(driveService *drive.Service) *driveRecipes {
 func cacheDriveRecipesFromFiles(driveService *drive.Service, fileList *drive.FileList) ([]*models.Recipe, map[models.RecipeID]map[string]*models.RecipePicture) {
 	resultRecipes := make([]*models.Recipe, 0)
 	resultPictures := make(map[models.RecipeID]map[string]*models.RecipePicture)
-	for _, file := range fileList.Files {
+	files := fileList.Files
+	if len(files) > maxFilesPerSync {
+		log.WithFields(log.Fields{"total": len(files), "limit": maxFilesPerSync}).
+			Warn("Recipes folder exceeds the file limit; only the first files are imported")
+		files = files[:maxFilesPerSync]
+	}
+	pictureBytes := 0
+	for _, file := range files {
 		htmlFile, err := downloadHTML(driveService, file.Id)
 		if err != nil {
 			log.WithError(err).Error("Could not download html...")
@@ -65,11 +94,25 @@ func cacheDriveRecipesFromFiles(driveService *drive.Service, fileList *drive.Fil
 				log.WithError(err).Errorf("could not parse recipe")
 			} else if recipe != nil {
 				resultRecipes = append(resultRecipes, recipe)
-				resultPictures = appendPictures(pictures, resultPictures, recipe.ID)
+				resultPictures = appendPictures(limitCachedPictures(pictures, &pictureBytes), resultPictures, recipe.ID)
 			}
 		}
 	}
 	return resultRecipes, resultPictures
+}
+
+// limitCachedPictures drops pictures once the cache-wide base64 budget is
+// exhausted, bounding the memory retained per account cache.
+func limitCachedPictures(pictures map[string]*models.RecipePicture, total *int) map[string]*models.RecipePicture {
+	kept := make(map[string]*models.RecipePicture, len(pictures))
+	for name, pic := range pictures {
+		if *total+len(pic.Picture) > maxCachedPictureBytes {
+			continue
+		}
+		*total += len(pic.Picture)
+		kept[name] = pic
+	}
+	return kept
 }
 
 func appendPictures(pictures map[string]*models.RecipePicture, resultPictures map[models.RecipeID]map[string]*models.RecipePicture, id models.RecipeID) map[models.RecipeID]map[string]*models.RecipePicture {
@@ -93,23 +136,46 @@ func (r *driveRecipes) Pictures(id models.RecipeID) map[string]*models.RecipePic
 
 func (r *driveRecipes) ensureCache() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.loaded {
+		r.mu.Unlock()
 		return
 	}
 	// After a failed initialization, retry at most once per cooldown so a
 	// transient Drive error does not block every call but also does not
 	// hammer the API.
 	if !r.lastFailedAt.IsZero() && time.Since(r.lastFailedAt) < driveCacheRetryCooldown {
+		r.mu.Unlock()
 		return
 	}
+	r.mu.Unlock()
+
+	// Serialize loads. Network I/O happens without holding r.mu, so reads of
+	// already-cached data are never blocked by a slow load.
+	r.loadMu.Lock()
+	defer r.loadMu.Unlock()
+
+	// Re-check after acquiring loadMu: another goroutine may have finished
+	// (or failed) while we were waiting.
+	r.mu.Lock()
+	if r.loaded || (!r.lastFailedAt.IsZero() && time.Since(r.lastFailedAt) < driveCacheRetryCooldown) {
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+
 	fileList, err := getRecipesList(r.driveService)
 	if err != nil {
 		log.WithError(err).Error("Could not list recipes from drive")
+		r.mu.Lock()
 		r.lastFailedAt = time.Now()
+		r.mu.Unlock()
 		return
 	}
-	r.recipes, r.pictures = cacheDriveRecipesFromFiles(r.driveService, fileList)
+	recipes, pictures := cacheDriveRecipesFromFiles(r.driveService, fileList)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.recipes, r.pictures = recipes, pictures
 	r.loaded = true
 }
 
@@ -216,7 +282,9 @@ func (c *DriveClient) RefreshForAccount(accountID models.AccID) error {
 	}
 	// Token refresh is network I/O: keep it outside the client lock so other
 	// accounts are not blocked while Google is slow.
-	newTok, err := accountConfig.TokenSource(context.Background(), tok).Token()
+	ctx, cancel := context.WithTimeout(context.Background(), driveOpTimeout)
+	defer cancel()
+	newTok, err := accountConfig.TokenSource(ctx, tok).Token()
 	if err != nil {
 		return fmt.Errorf("could not refresh token for account: %w", err)
 	}
@@ -294,7 +362,9 @@ func (c *DriveClient) ConnectOAuthForAccount(accountID models.AccID, code string
 
 func (c *DriveClient) getTokenForAccount(accountConfig *oauth2.Config, accountID models.AccID, code string) (*oauth2.Token, error) {
 	log.Debugf("Fetching token from google for account %s...", uuid.UUID(accountID).String())
-	tok, err := accountConfig.Exchange(context.Background(), code)
+	ctx, cancel := context.WithTimeout(context.Background(), driveOpTimeout)
+	defer cancel()
+	tok, err := accountConfig.Exchange(ctx, code)
 	if err != nil {
 		return nil, err
 	}
@@ -302,9 +372,44 @@ func (c *DriveClient) getTokenForAccount(accountConfig *oauth2.Config, accountID
 	return tok, err
 }
 
+// boundedTokenSource refreshes expired tokens with a bounded context on every
+// call. A plain oauth2.TokenSource bakes in the context it was created with,
+// so an automatic refresh inside a Drive API call would otherwise use an
+// unbounded context that the HTTP client's Timeout cannot interrupt.
+type boundedTokenSource struct {
+	mu     sync.Mutex
+	config *oauth2.Config
+	token  *oauth2.Token
+}
+
+func (s *boundedTokenSource) Token() (*oauth2.Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token.Valid() {
+		return s.token, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), driveOpTimeout)
+	defer cancel()
+	tok, err := s.config.TokenSource(ctx, s.token).Token()
+	if err != nil {
+		return nil, err
+	}
+	s.token = tok
+	return tok, nil
+}
+
 func (c *DriveClient) configureDriveConnectionForAccount(accountConfig *oauth2.Config, accountID models.AccID, token *oauth2.Token) (err error) {
-	client := accountConfig.Client(context.Background(), token)
-	service, err := drive.NewService(context.Background(), option.WithHTTPClient(client))
+	ctx := context.Background()
+	// Bounded HTTP client: a stalled Google connection must not hang request
+	// goroutines forever.
+	client := &http.Client{
+		Timeout: driveHTTPTimeout,
+		Transport: &oauth2.Transport{
+			Base:   http.DefaultTransport,
+			Source: &boundedTokenSource{config: accountConfig, token: token},
+		},
+	}
+	service, err := drive.NewService(ctx, option.WithHTTPClient(client))
 	if err != nil {
 		return err
 	}
@@ -397,7 +502,10 @@ const drivePageSize = 100
 func findRecipesFolderID(srv *drive.Service) (string, error) {
 	recipesFolderName := config.Config.GetString(DriveRecipesFolderNameCfg)
 	pageToken := ""
-	for {
+	for page := 0; ; page++ {
+		if page >= maxDriveListPages {
+			return "", fmt.Errorf("drive root listing exceeded %d pages", maxDriveListPages)
+		}
 		call := srv.Files.List().PageSize(drivePageSize)
 		if pageToken != "" {
 			call = call.PageToken(pageToken)
@@ -431,7 +539,10 @@ func getRecipesList(srv *drive.Service) (*drive.FileList, error) {
 
 	result := &drive.FileList{}
 	pageToken := ""
-	for {
+	for page := 0; ; page++ {
+		if page >= maxDriveListPages {
+			return nil, fmt.Errorf("drive folder listing exceeded %d pages", maxDriveListPages)
+		}
 		call := srv.Files.List().Q(fmt.Sprintf("'%s' in parents", recipesID)).PageSize(drivePageSize)
 		if pageToken != "" {
 			call = call.PageToken(pageToken)
@@ -454,15 +565,25 @@ func downloadHTML(srv *drive.Service, id string) (io.Reader, error) {
 	log.WithField("file", id).Info("Download from drive\n")
 
 	//document: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	child, err := srv.Files.Export(id, "text/html").Download()
+	resp, err := srv.Files.Export(id, "text/html").Download()
 	if err != nil {
 		log.WithError(err).WithField("file", id).Error("Unable to download file")
-		// Do not touch child.Body here: on error the response is nil and
+		// Do not touch resp.Body here: on error the response is nil and
 		// dereferencing it would panic the request path.
 		return nil, err
 	}
+	defer func() { _ = resp.Body.Close() }()
 
-	return child.Body, nil
+	// Cap the document size: read one byte more than the limit so oversized
+	// documents are rejected instead of silently truncated.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRecipeDocumentSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxRecipeDocumentSize {
+		return nil, fmt.Errorf("document %s exceeds the maximum size of %d bytes", id, maxRecipeDocumentSize)
+	}
+	return bytes.NewReader(body), nil
 }
 
 // IsDriveEnabled checks if the google drive integration is enabled
