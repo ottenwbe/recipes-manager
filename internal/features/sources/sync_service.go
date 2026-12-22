@@ -218,7 +218,7 @@ func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (in
 	}
 
 	// Update sync status to syncing
-	if err := s.updateSyncStatus(accountID, sourceID, models.SyncStatusSyncing); err != nil {
+	if err := s.updateSyncStatus(accountID, sourceID, models.SyncStatusSyncing, ""); err != nil {
 		return 0, err
 	}
 
@@ -227,13 +227,13 @@ func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (in
 	if err != nil {
 		s.syncRateLimiter.recordFailure(key)
 		// Update status to error
-		_ = s.updateSyncStatus(accountID, sourceID, models.SyncStatusError)
+		_ = s.updateSyncStatus(accountID, sourceID, models.SyncStatusError, "")
 		return 0, err
 	}
 
 	s.syncRateLimiter.recordSuccess(key)
-	// Update status to synced
-	return count, s.updateSyncStatus(accountID, sourceID, models.SyncStatusSynced)
+	// Update status to synced and record the operation (import)
+	return count, s.updateSyncStatus(accountID, sourceID, models.SyncStatusSynced, models.SyncOperationImport)
 }
 
 // syncFromSource performs the actual sync from a source and returns the number
@@ -308,8 +308,9 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 	return syncedCount, nil
 }
 
-// updateSyncStatus updates the sync status for an account source
-func (s *SyncService) updateSyncStatus(accountID models.AccID, sourceID string, status models.SourceSyncStatus) error {
+// updateSyncStatus updates the sync status for an account source. A non-empty
+// operation is recorded as the last sync operation (import/export).
+func (s *SyncService) updateSyncStatus(accountID models.AccID, sourceID string, status models.SourceSyncStatus, operation models.SourceSyncOperation) error {
 	accountSource, err := s.accountSourceRepo.GetAccountSource(accountID, sourceID)
 	if err != nil {
 		return err
@@ -320,6 +321,9 @@ func (s *SyncService) updateSyncStatus(accountID models.AccID, sourceID string, 
 
 	accountSource.SyncStatus = status
 	accountSource.LastSyncedAt = time.Now()
+	if operation != "" {
+		accountSource.LastSyncOperation = operation
+	}
 
 	return s.accountSourceRepo.UpdateAccountSource(accountSource)
 }

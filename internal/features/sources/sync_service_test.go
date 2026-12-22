@@ -244,11 +244,12 @@ var _ = Describe("SyncService", func() {
 			Expect(r.Owner).To(Equal(accID))
 		}
 
-		// token refresh was attempted, status is synced
+		// token refresh was attempted, status is synced, operation is import
 		Expect(client.refreshed).To(ContainElement(accID))
 		as, err := repo.GetAccountSource(accID, srcID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(as.SyncStatus).To(Equal(models.SyncStatusSynced))
+		Expect(as.LastSyncOperation).To(Equal(models.SyncOperationImport))
 	})
 
 	It("fails when the source is disabled", func() {

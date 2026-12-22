@@ -613,6 +613,15 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 		"exported":   exported,
 	}).Info("Recipes exported successfully")
 
+	// Record the export as the last sync operation (best effort)
+	if _, err := a.accountSourceService.UpdateAccountSource(acc.ID, sourceID, map[string]interface{}{
+		"syncStatus":        models.SyncStatusSynced,
+		"lastSyncedAt":      time.Now(),
+		"lastSyncOperation": models.SyncOperationExport,
+	}); err != nil {
+		log.WithError(err).Warn("Could not record export operation on the account source")
+	}
+
 	c.JSON(http.StatusOK, ExportResponse{
 		Exported: exported,
 		Message:  "Exported recipes to the connected source",

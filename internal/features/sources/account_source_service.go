@@ -192,6 +192,9 @@ func (s *DefaultAccountSourceService) UpdateAccountSource(accountID models.AccID
 	if lastSyncedAt, ok := updates["lastSyncedAt"].(time.Time); ok {
 		existing.LastSyncedAt = lastSyncedAt
 	}
+	if op, ok := updates["lastSyncOperation"].(models.SourceSyncOperation); ok {
+		existing.LastSyncOperation = op
+	}
 
 	if err := s.repository.UpdateAccountSource(existing); err != nil {
 		return nil, err
