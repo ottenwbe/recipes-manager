@@ -36,6 +36,12 @@ definitions:
           ID is the unique identifier for this account-source mapping
           (bson key "id" for consistency with the rest of the codebase, not "_id")
         type: string
+      lastSyncOperation:
+        allOf:
+        - $ref: '#/definitions/models.SourceSyncOperation'
+        description: |-
+          LastSyncOperation is the kind of the last sync operation (import/export);
+          empty when the source was never synced
       lastSyncedAt:
         description: LastSyncedAt is when the source was last synchronized
         type: string
@@ -107,6 +113,14 @@ definitions:
       picture:
         type: string
     type: object
+  models.SourceSyncOperation:
+    enum:
+    - import
+    - export
+    type: string
+    x-enum-varnames:
+    - SyncOperationImport
+    - SyncOperationExport
   models.SourceSyncStatus:
     enum:
     - unknown

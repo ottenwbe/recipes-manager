@@ -1422,6 +1422,14 @@ const docTemplate = `{
                     "description": "ID is the unique identifier for this account-source mapping\n(bson key \"id\" for consistency with the rest of the codebase, not \"_id\")",
                     "type": "string"
                 },
+                "lastSyncOperation": {
+                    "description": "LastSyncOperation is the kind of the last sync operation (import/export);\nempty when the source was never synced",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.SourceSyncOperation"
+                        }
+                    ]
+                },
                 "lastSyncedAt": {
                     "description": "LastSyncedAt is when the source was last synchronized",
                     "type": "string"
@@ -1531,6 +1539,17 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "models.SourceSyncOperation": {
+            "type": "string",
+            "enum": [
+                "import",
+                "export"
+            ],
+            "x-enum-varnames": [
+                "SyncOperationImport",
+                "SyncOperationExport"
+            ]
         },
         "models.SourceSyncStatus": {
             "type": "string",
