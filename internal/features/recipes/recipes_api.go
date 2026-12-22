@@ -7,6 +7,7 @@ package recipes
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -177,6 +178,7 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 // @Param servings query int false "Number of Servings"
 // @Produce json
 // @Success 200 {object} models.Recipe
+// @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Router /recipes-random [get]
 func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
@@ -187,7 +189,12 @@ func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 	}
 
 	query := c.Request.URL.Query()
-	servings := extractServings(query)
+	servings, err := extractServings(query)
+	if err != nil {
+		log.WithError(err).Warn("Invalid servings query parameter")
+		c.JSON(http.StatusBadRequest, server.H{"error": "invalid servings parameter"})
+		return
+	}
 
 	// Scoped query: only recipes accessible to the account are considered
 	recipe := rAPI.recipes.Random(acc.ID)
@@ -301,6 +308,7 @@ func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 // @Param recipe path string true "models.Recipe ID"
 // @Produce json
 // @Success 200 {object} models.Recipe
+// @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe} [get]
@@ -315,7 +323,12 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 	recipeID := models.NewRecipeIDFromString(recipeIDS)
 
 	query := c.Request.URL.Query()
-	servings := extractServings(query)
+	servings, err := extractServings(query)
+	if err != nil {
+		log.WithError(err).Warn("Invalid servings query parameter")
+		c.JSON(http.StatusBadRequest, server.H{"error": "invalid servings parameter"})
+		return
+	}
 
 	// Scoped Get: a missing recipe and a foreign private recipe both yield
 	// the same 404 (anti-enumeration)
@@ -553,17 +566,19 @@ func requireAccount(c *server.APICallContext) (*models.Account, bool) {
 	return acc, true
 }
 
-func extractServings(query url.Values) int8 {
-	var servings int64 = -1
-	if len(query[SERVINGS]) > 0 {
-		servingsS := query[SERVINGS][0]
-		if num, err := strconv.ParseInt(servingsS, 10, 8); err == nil {
-			servings = num
-		} else {
-			log.WithError(err).Error("Could not convert the amount of servings requested")
-		}
+// extractServings parses the optional "servings" query parameter. It returns
+// -1 (do not scale) when the parameter is absent, and an error when it is
+// present but not a valid int8 — callers turn that into a 400 response.
+func extractServings(query url.Values) (int8, error) {
+	if len(query[SERVINGS]) == 0 {
+		return -1, nil
 	}
-	return int8(servings)
+	servingsS := query[SERVINGS][0]
+	num, err := strconv.ParseInt(servingsS, 10, 8)
+	if err != nil {
+		return 0, fmt.Errorf("invalid servings value %q", servingsS)
+	}
+	return int8(num), nil
 }
 
 func extractSearchString(query url.Values, param string) string {

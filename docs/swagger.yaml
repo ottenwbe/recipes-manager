@@ -934,6 +934,12 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.Recipe'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
         "401":
           description: Unauthorized
           schema:
@@ -992,6 +998,12 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.Recipe'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
         "401":
           description: Unauthorized
           schema:

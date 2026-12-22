@@ -193,6 +193,14 @@ var _ = Describe("recipesAPI", func() {
 			Expect(len(recipe.Ingredients)).ToNot(Equal(0))
 			Expect(recipe.Ingredients[0].Amount).To(Equal(200.0))
 		})
+
+		It("returns 400 when servings is not a number", func() {
+			id := createAndPersistDefaultRecipe(recipes)
+
+			resp, err := http.Get(fmt.Sprintf(apiBaseURL()+"/api/v1/recipes/%v?servings=abc", id.String()))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(400))
+		})
 	})
 
 	Context("Get Recipes Pictures", func() {
@@ -272,6 +280,15 @@ var _ = Describe("recipesAPI", func() {
 			_ = json.NewDecoder(resp.Body).Decode(&recipe)
 			Expect(len(recipe.Ingredients)).ToNot(Equal(0))
 			Expect(recipe.Ingredients[0].Amount).To(Equal(200.0))
+		})
+
+		It("returns 400 when servings is out of int8 range", func() {
+			recipes.Clear()
+			_ = createAndPersistDefaultRecipe(recipes)
+
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-random?servings=999")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(400))
 		})
 	})
 
