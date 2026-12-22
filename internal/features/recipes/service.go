@@ -40,10 +40,10 @@ func validateRecipe(recipe *models.Recipe) server.H {
 	return nil
 }
 
-// PopulateOwnerName sets recipe.OwnerName from the accounts repository when
+// populateOwnerName sets recipe.OwnerName from the accounts repository when
 // the recipe has a non-nil owner. It is a no-op in dev mode (nil-UUID owner)
 // or when no accounts repository is configured.
-func (s *Service) PopulateOwnerName(recipe *models.Recipe) {
+func (s *Service) populateOwnerName(recipe *models.Recipe) {
 	if s.accounts == nil || recipe == nil || recipe.Owner == models.AccID(uuid.Nil) {
 		return
 	}
@@ -52,8 +52,8 @@ func (s *Service) PopulateOwnerName(recipe *models.Recipe) {
 	}
 }
 
-// PopulateOwnerNames adds the owner's name to each recipe by looking up the account
-func (s *Service) PopulateOwnerNames(recipes []*models.Recipe) {
+// populateOwnerNames adds the owner's name to each recipe by looking up the account
+func (s *Service) populateOwnerNames(recipes []*models.Recipe) {
 	if s.accounts == nil {
 		return
 	}

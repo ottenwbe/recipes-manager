@@ -201,7 +201,7 @@ func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 	}
 
 	// Populate owner name
-	rAPI.service.PopulateOwnerName(recipe)
+	rAPI.service.populateOwnerName(recipe)
 
 	if servings > 0 {
 		recipe.ScaleTo(servings)
@@ -294,7 +294,7 @@ func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 
 	recipes := rAPI.service.ListByOwner(acc.ID)
 	// Populate owner names
-	rAPI.service.PopulateOwnerNames(recipes)
+	rAPI.service.populateOwnerNames(recipes)
 	c.JSON(http.StatusOK, recipes)
 }
 
@@ -338,7 +338,7 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 	}
 
 	// Populate owner name
-	rAPI.service.PopulateOwnerName(recipe)
+	rAPI.service.populateOwnerName(recipe)
 
 	if servings > 0 {
 		recipe.ScaleTo(servings)
