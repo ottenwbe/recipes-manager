@@ -379,18 +379,8 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 	}
 
 	// 3. Validate input using security constants
-	if len(recipe.Name) > MaxRecipeNameLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength})
-		return
-	}
-	if len(recipe.Description) > MaxRecipeDescLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "recipe description too long", "max_length": MaxRecipeDescLength})
-		return
-	}
-	// Servings validation: ensure it's within reasonable bounds (1-100)
-	// Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0
-	if recipe.Servings < 1 || recipe.Servings > 100 {
-		c.JSON(http.StatusBadRequest, server.H{"error": "servings must be between 1 and 100"})
+	if body := validateRecipe(&recipe); body != nil {
+		c.JSON(http.StatusBadRequest, body)
 		return
 	}
 	// Validate/normalize visibility: empty means public (legacy clients)
@@ -442,18 +432,8 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 	}
 
 	// SECURITY: Enforce input validation using security constants
-	if len(recipe.Name) > MaxRecipeNameLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength})
-		return
-	}
-	if len(recipe.Description) > MaxRecipeDescLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "recipe description too long", "max_length": MaxRecipeDescLength})
-		return
-	}
-	// Servings validation: ensure it's within reasonable bounds (1-100)
-	// Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0
-	if recipe.Servings < 1 || recipe.Servings > 100 {
-		c.JSON(http.StatusBadRequest, server.H{"error": "servings must be between 1 and 100"})
+	if body := validateRecipe(&recipe); body != nil {
+		c.JSON(http.StatusBadRequest, body)
 		return
 	}
 

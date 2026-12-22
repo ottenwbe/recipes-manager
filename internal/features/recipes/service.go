@@ -5,6 +5,7 @@ package recipes
 import (
 	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
+	"github.com/ottenwbe/recipes-manager/internal/server"
 	"github.com/ottenwbe/recipes-manager/models"
 )
 
@@ -20,6 +21,23 @@ type Service struct {
 // NewService creates the recipes service on top of the shared recipe database.
 func NewService(db RecipeDB, accounts account.AccountRepository) *Service {
 	return &Service{RecipeDB: db, accounts: accounts}
+}
+
+// validateRecipe validates a client-provided recipe payload against the
+// security constants. On failure it returns the error body for the 400
+// response; nil means the payload is valid.
+// Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0.
+func validateRecipe(recipe *models.Recipe) server.H {
+	if len(recipe.Name) > MaxRecipeNameLength {
+		return server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength}
+	}
+	if len(recipe.Description) > MaxRecipeDescLength {
+		return server.H{"error": "recipe description too long", "max_length": MaxRecipeDescLength}
+	}
+	if recipe.Servings < 1 || recipe.Servings > 100 {
+		return server.H{"error": "servings must be between 1 and 100"}
+	}
+	return nil
 }
 
 // PopulateOwnerName sets recipe.OwnerName from the accounts repository when
