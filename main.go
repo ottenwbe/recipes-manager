@@ -99,8 +99,8 @@ func newDatabase() (db.DB, error) {
 	return database, nil
 }
 
-func newRecipeDatabase(database db.DB) (recipes.RecipeDB, error) {
-	recipesDB, err := recipes.NewRecipeDB(database)
+func newRecipeDatabase(database db.DB) (recipes.RecipeStore, error) {
+	recipesDB, err := recipes.NewRecipeStore(database)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func closeServer(server *server.Server) {
 
 // newHandler composes the API handler, including the authentication and all
 // the feature api registrations, from the configured dependencies
-func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository sources.Sources) (server.Handler, error) {
+func newHandler(database db.DB, recipesDB recipes.RecipeStore, srcRepository sources.Sources) (server.Handler, error) {
 	// Create account repository
 	accountRepo := account.NewMongoAccountRepository(database, config.Config)
 

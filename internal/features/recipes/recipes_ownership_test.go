@@ -74,7 +74,7 @@ var _ = Describe("recipe ownership", func() {
 	Context("db", func() {
 		var (
 			coreDB   db.DB
-			recipeDB RecipeDB
+			recipeDB RecipeStore
 			ownerA   models.AccID
 			ownerB   models.AccID
 			recipeA  *models.Recipe
@@ -86,7 +86,7 @@ var _ = Describe("recipe ownership", func() {
 			var err error
 			coreDB, err = db.NewDatabaseClient(addr)
 			Expect(err).ToNot(HaveOccurred())
-			recipeDB, err = NewRecipeDB(coreDB)
+			recipeDB, err = NewRecipeStore(coreDB)
 			Expect(err).ToNot(HaveOccurred())
 
 			ownerA = models.AccID(uuid.New())
@@ -159,7 +159,7 @@ var _ = Describe("recipe ownership", func() {
 	Context("api", func() {
 		var (
 			coreDB   db.DB
-			recipeDB RecipeDB
+			recipeDB RecipeStore
 			ownerA   *models.Account
 			ownerB   *models.Account
 		)
@@ -173,7 +173,7 @@ var _ = Describe("recipe ownership", func() {
 			var err error
 			coreDB, err = db.NewDatabaseClient(addr)
 			Expect(err).ToNot(HaveOccurred())
-			recipeDB, err = NewRecipeDB(coreDB)
+			recipeDB, err = NewRecipeStore(coreDB)
 			Expect(err).ToNot(HaveOccurred())
 
 			ownerA = models.NewAccount("owner-a@example.com", models.KEYCLOAK)

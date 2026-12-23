@@ -61,14 +61,14 @@ var _ = Describe("recipes db", func() {
 		var (
 			err      error
 			coreDB   db.DB
-			recipeDB RecipeDB
+			recipeDB RecipeStore
 		)
 
 		BeforeEach(func() {
 			addr := config.Config.GetString(db.RecipeDBHostCfg)
 			coreDB, err = db.NewDatabaseClient(addr)
 			Expect(err).ToNot(HaveOccurred())
-			recipeDB, err = NewRecipeDB(coreDB)
+			recipeDB, err = NewRecipeStore(coreDB)
 			Expect(err).ToNot(HaveOccurred())
 		})
 
@@ -99,7 +99,7 @@ var _ = Describe("recipes db", func() {
 		var (
 			err         error
 			coreDB      db.DB
-			recipeDB    RecipeDB
+			recipeDB    RecipeStore
 			testRecipe1 *models.Recipe
 			testRecipe2 *models.Recipe
 		)
@@ -117,7 +117,7 @@ var _ = Describe("recipes db", func() {
 			addr := config.Config.GetString(db.RecipeDBHostCfg)
 			coreDB, err = db.NewDatabaseClient(addr)
 			Expect(err).ToNot(HaveOccurred())
-			recipeDB, err = NewRecipeDB(coreDB)
+			recipeDB, err = NewRecipeStore(coreDB)
 			Expect(err).ToNot(HaveOccurred())
 			prepareTestRecipes()
 		})
@@ -203,7 +203,7 @@ var _ = Describe("recipes db", func() {
 		var (
 			err      error
 			coreDB   db.DB
-			recipeDB RecipeDB
+			recipeDB RecipeStore
 			mongoDB  *MongoRecipeDB
 		)
 
@@ -211,7 +211,7 @@ var _ = Describe("recipes db", func() {
 			addr := config.Config.GetString(db.RecipeDBHostCfg)
 			coreDB, err = db.NewDatabaseClient(addr)
 			Expect(err).ToNot(HaveOccurred())
-			recipeDB, err = NewRecipeDB(coreDB)
+			recipeDB, err = NewRecipeStore(coreDB)
 			Expect(err).ToNot(HaveOccurred())
 			mongoDB = recipeDB.(*MongoRecipeDB)
 		})

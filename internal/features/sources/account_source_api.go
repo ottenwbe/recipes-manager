@@ -22,7 +22,7 @@ import (
 type AccountSourceAPI struct {
 	accountSourceService AccountSourceService
 	syncService          SyncAccountSource
-	recipes              recipes.RecipeDB
+	recipes              recipes.RecipeStore
 }
 
 // AddAccountSourcesAPIToHandler registers account source API endpoints
@@ -30,7 +30,7 @@ func AddAccountSourcesAPIToHandler(
 	handler server.Handler,
 	accountSourceService AccountSourceService,
 	syncService SyncAccountSource,
-	recipes recipes.RecipeDB,
+	recipes recipes.RecipeStore,
 ) {
 	api := &AccountSourceAPI{
 		accountSourceService: accountSourceService,

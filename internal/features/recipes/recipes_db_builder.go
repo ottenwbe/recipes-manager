@@ -11,8 +11,8 @@ import (
 	"github.com/ottenwbe/recipes-manager/internal/db"
 )
 
-// NewRecipeDB builds a client to communicate with a generic db client from a generic db client
-func NewRecipeDB(database db.DB) (RecipeDB, error) {
+// NewRecipeStore builds a client to communicate with a generic db client from a generic db client
+func NewRecipeStore(database db.DB) (RecipeStore, error) {
 	mongoClient, ok := database.(*db.MongoClient)
 	if !ok {
 		return nil, errors.New("provided database is not a mongo client")

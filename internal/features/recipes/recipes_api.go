@@ -46,15 +46,15 @@ const (
 // API for recipes
 type API struct {
 	handler server.Handler
-	service *validationService
+	service *service
 }
 
 // AddRecipesAPIToHandler constructs an API for recipes
-func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeDB, accountRepo account.AccountRepository) error {
+func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeStore, accountRepo account.AccountRepository) error {
 
 	api := &API{
 		handler: handler,
-		service: newValidationService(recipesDB, accountRepo),
+		service: newService(recipesDB, accountRepo),
 	}
 
 	api.prepareAPI()
@@ -74,7 +74,7 @@ func (rAPI *API) prepareV1API() {
 		return
 	}
 
-	if rAPI.service == nil || rAPI.service.RecipeDB == nil {
+	if rAPI.service == nil || rAPI.service.RecipeStore == nil {
 		log.WithField("Component", "Recipes API").Fatal("No persistence defined")
 		return
 	}

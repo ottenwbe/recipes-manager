@@ -25,7 +25,7 @@ var _ = Describe("Account Source API", func() {
 	var (
 		mockService     *MockAccountSourceService
 		mockSyncService *MockSyncService
-		mockRecipes     recipes.RecipeDB
+		mockRecipes     recipes.RecipeStore
 		acc             *models.Account
 		newAPIHandler   func(middleware ...gin.HandlerFunc) http.Handler
 	)

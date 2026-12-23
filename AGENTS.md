@@ -128,7 +128,7 @@ func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, cfg co
 
 There are two recipe interfaces, split by responsibility:
 
-* **`recipes.Recipes` / `recipes.RecipeDB`** (`internal/features/recipes/recipes_interface.go`) —
+* **`recipes.Recipes` / `recipes.RecipeStore`** (`internal/features/recipes/recipes_interface.go`) —
   the account-scoped database interface, implemented by `MongoRecipeDB` only. It backs the REST
   API and the sync service (which copies source recipes into the database).
 * **`sources.SourceRecipes`** (`internal/features/sources/source.go`) — the minimal read-only

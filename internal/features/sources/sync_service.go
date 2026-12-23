@@ -33,7 +33,7 @@ type SyncAccountSource interface {
 type SyncService struct {
 	accountSourceRepo AccountSourceRepository
 	sourceService     Sources
-	recipeService     recipes.RecipeDB
+	recipeService     recipes.RecipeStore
 
 	// For tracking active syncs to prevent overlapping
 	activeSyncs   map[string]bool
@@ -140,7 +140,7 @@ func init() {
 func NewSyncService(
 	accountSourceRepo AccountSourceRepository,
 	sourceService Sources,
-	recipeService recipes.RecipeDB,
+	recipeService recipes.RecipeStore,
 ) *SyncService {
 	interval := config.Config.GetDuration(SyncRateLimitIntervalCfg)
 	if interval <= 0 {

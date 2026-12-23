@@ -25,7 +25,7 @@ var _ = Describe("recipe visibility", func() {
 	Context("db", func() {
 		var (
 			coreDB   db.DB
-			recipeDB RecipeDB
+			recipeDB RecipeStore
 			ownerA   models.AccID
 			ownerB   models.AccID
 			ownerC   models.AccID // stranger: owns nothing in this context
@@ -50,7 +50,7 @@ var _ = Describe("recipe visibility", func() {
 			var err error
 			coreDB, err = db.NewDatabaseClient(addr)
 			Expect(err).ToNot(HaveOccurred())
-			recipeDB, err = NewRecipeDB(coreDB)
+			recipeDB, err = NewRecipeStore(coreDB)
 			Expect(err).ToNot(HaveOccurred())
 
 			// start from a known-clean collection so the strict assertions
@@ -151,7 +151,7 @@ var _ = Describe("recipe visibility", func() {
 	Context("RemoveAllByOwner", func() {
 		var (
 			coreDB   db.DB
-			recipeDB RecipeDB
+			recipeDB RecipeStore
 			ownerA   models.AccID
 			ownerB   models.AccID
 			recipeA1 *models.Recipe
@@ -164,7 +164,7 @@ var _ = Describe("recipe visibility", func() {
 			var err error
 			coreDB, err = db.NewDatabaseClient(addr)
 			Expect(err).ToNot(HaveOccurred())
-			recipeDB, err = NewRecipeDB(coreDB)
+			recipeDB, err = NewRecipeStore(coreDB)
 			Expect(err).ToNot(HaveOccurred())
 
 			recipeDB.Clear()

@@ -35,7 +35,7 @@ func apiBaseURL() string {
 var (
 	appServer *server.Server
 	database  db.DB
-	recipes   RecipeDB
+	recipes   RecipeStore
 )
 
 var _ = BeforeSuite(func() {
@@ -44,7 +44,7 @@ var _ = BeforeSuite(func() {
 	addr := config.Config.GetString(db.RecipeDBHostCfg)
 	database, err = db.NewDatabaseClient(addr)
 	Expect(err).ToNot(HaveOccurred())
-	recipes, err = NewRecipeDB(database)
+	recipes, err = NewRecipeStore(database)
 	Expect(err).ToNot(HaveOccurred())
 	err = AddRecipesAPIToHandler(handler, recipes, nil)
 	Expect(err).ToNot(HaveOccurred())
@@ -420,7 +420,7 @@ var _ = Describe("recipesAPI", func() {
 
 })
 
-func createAndPersistNewRecipe(name string, description string, ingredient models.Ingredients, recipes RecipeDB) models.RecipeID {
+func createAndPersistNewRecipe(name string, description string, ingredient models.Ingredients, recipes RecipeStore) models.RecipeID {
 	id := models.NewRecipeID()
 
 	expectedRecipe := models.NewRecipe(id)
@@ -434,14 +434,14 @@ func createAndPersistNewRecipe(name string, description string, ingredient model
 	return id
 }
 
-func createAndPersistDefaultRecipe(recipes RecipeDB) models.RecipeID {
+func createAndPersistDefaultRecipe(recipes RecipeStore) models.RecipeID {
 	ingredient := models.Ingredients{Amount: 100,
 		Unit: "g",
 		Name: "Test"}
 	return createAndPersistNewRecipe("retrieve recipe", "details", ingredient, recipes)
 }
 
-func createRandomRecipes(num int, recipes RecipeDB) ([]*models.Recipe, []models.RecipeID) {
+func createRandomRecipes(num int, recipes RecipeStore) ([]*models.Recipe, []models.RecipeID) {
 
 	randomRecipes := make([]*models.Recipe, num)
 	randomIds := make([]models.RecipeID, num)

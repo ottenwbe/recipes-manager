@@ -69,8 +69,8 @@ type Recipes interface {
 	RemoveAllByOwner(owner models.AccID) error
 }
 
-// RecipeDB is the interface that all DB implementations have to expose
-type RecipeDB interface {
+// RecipeStore is the interface that all DB implementations have to expose
+type RecipeStore interface {
 	db.DB
 	Recipes
 	// Clear drops all persisted recipe data (test/development helper)
