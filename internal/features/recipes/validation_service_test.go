@@ -82,10 +82,10 @@ func validRecipe() *models.Recipe {
 var _ = Describe("Validation Service", func() {
 
 	Context("validateRecipe", func() {
-		var svc *ValidationService
+		var svc *validationService
 
 		BeforeEach(func() {
-			svc = NewValidationService(nil, nil)
+			svc = newValidationService(nil, nil)
 		})
 
 		It("accepts a valid recipe", func() {
@@ -140,7 +140,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("sets the owner name when the account exists", func() {
 			repo := newStubAccountRepository(&models.Account{ID: ownerID, Name: "Alice"})
-			svc := NewValidationService(nil, repo)
+			svc := newValidationService(nil, repo)
 			recipe := &models.Recipe{Owner: ownerID}
 
 			svc.populateOwnerName(recipe)
@@ -150,7 +150,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("does nothing for the nil-UUID (dev mode) owner", func() {
 			repo := newStubAccountRepository()
-			svc := NewValidationService(nil, repo)
+			svc := newValidationService(nil, repo)
 			recipe := &models.Recipe{Owner: models.AccID(uuid.Nil)}
 
 			svc.populateOwnerName(recipe)
@@ -161,7 +161,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("leaves the name empty when the account is not found", func() {
 			repo := newStubAccountRepository()
-			svc := NewValidationService(nil, repo)
+			svc := newValidationService(nil, repo)
 			recipe := &models.Recipe{Owner: ownerID}
 
 			svc.populateOwnerName(recipe)
@@ -170,7 +170,7 @@ var _ = Describe("Validation Service", func() {
 		})
 
 		It("does nothing when no accounts repository is configured", func() {
-			svc := NewValidationService(nil, nil)
+			svc := newValidationService(nil, nil)
 			recipe := &models.Recipe{Owner: ownerID}
 
 			svc.populateOwnerName(recipe)
@@ -187,7 +187,7 @@ var _ = Describe("Validation Service", func() {
 				&models.Account{ID: aliceID, Name: "Alice"},
 				&models.Account{ID: bobID, Name: "Bob"},
 			)
-			svc := NewValidationService(nil, repo)
+			svc := newValidationService(nil, repo)
 			recipes := []*models.Recipe{
 				{Owner: aliceID},
 				{Owner: bobID},
@@ -206,7 +206,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("leaves names empty for unknown owners", func() {
 			repo := newStubAccountRepository()
-			svc := NewValidationService(nil, repo)
+			svc := newValidationService(nil, repo)
 			recipes := []*models.Recipe{{Owner: models.AccID(uuid.New())}}
 
 			svc.populateOwnerNames(recipes)
@@ -215,7 +215,7 @@ var _ = Describe("Validation Service", func() {
 		})
 
 		It("does nothing when no accounts repository is configured", func() {
-			svc := NewValidationService(nil, nil)
+			svc := newValidationService(nil, nil)
 			recipes := []*models.Recipe{{Owner: models.AccID(uuid.New())}}
 
 			svc.populateOwnerNames(recipes)

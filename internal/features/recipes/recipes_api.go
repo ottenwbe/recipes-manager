@@ -46,7 +46,7 @@ const (
 // API for recipes
 type API struct {
 	handler server.Handler
-	service *ValidationService
+	service *validationService
 }
 
 // AddRecipesAPIToHandler constructs an API for recipes
@@ -54,7 +54,7 @@ func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeDB, accountR
 
 	api := &API{
 		handler: handler,
-		service: NewValidationService(recipesDB, accountRepo),
+		service: newValidationService(recipesDB, accountRepo),
 	}
 
 	api.prepareAPI()
