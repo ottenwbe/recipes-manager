@@ -10,17 +10,58 @@ import (
 )
 
 // service is the business-logic layer between the recipes HTTP API
-// and the persistence layer. It embeds the account-scoped RecipeStore (so all
-// scoped read/mutation methods are promoted) and adds the cross-cutting
-// concerns the API needs, such as payload validation and owner-name population.
+// and the persistence layer. It wraps the account-scoped RecipeStore behind
+// explicit methods (no embedding, so handlers cannot reach through to the
+// store) and adds the cross-cutting concerns the API needs, such as payload
+// validation and owner-name population.
 type service struct {
-	RecipeStore
+	store    RecipeStore
 	accounts account.AccountRepository
 }
 
-// newService creates the recipes validation service on top of the shared recipe database.
-func newService(db RecipeStore, accounts account.AccountRepository) *service {
-	return &service{RecipeStore: db, accounts: accounts}
+// newService creates the recipes service on top of the shared recipe database.
+func newService(store RecipeStore, accounts account.AccountRepository) *service {
+	return &service{store: store, accounts: accounts}
+}
+
+// The read/mutation methods below are explicit wrappers around the store so
+// that the API only ever talks to the service. They follow the store's
+// scoping convention: no postfix = accessible scope, ByOwner = owned-only.
+
+// Num returns the number of recipes accessible to the account.
+func (s *service) Num(owner models.AccID) int64 { return s.store.Num(owner) }
+
+// Get returns the recipe if it is accessible to the account, else an invalid recipe.
+func (s *service) Get(id models.RecipeID, owner models.AccID) *models.Recipe {
+	return s.store.Get(id, owner)
+}
+
+// IDs returns the IDs of the recipes accessible to the account matching the filter.
+func (s *service) IDs(filter *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
+	return s.store.IDs(filter, owner)
+}
+
+// Random returns a random recipe accessible to the account.
+func (s *service) Random(owner models.AccID) *models.Recipe { return s.store.Random(owner) }
+
+// Picture returns the named picture of an accessible recipe, else an invalid picture.
+func (s *service) Picture(id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
+	return s.store.Picture(id, name, owner)
+}
+
+// Pictures returns all pictures of an accessible recipe.
+func (s *service) Pictures(id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
+	return s.store.Pictures(id, owner)
+}
+
+// ListByOwner returns all recipes owned by the account.
+func (s *service) ListByOwner(owner models.AccID) []*models.Recipe {
+	return s.store.ListByOwner(owner)
+}
+
+// RemoveByOwner deletes the recipe if owned by the account; ErrNotFoundOrNotOwned otherwise.
+func (s *service) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
+	return s.store.RemoveByOwner(id, owner)
 }
 
 // validateRecipe validates a client-provided recipe payload against the
@@ -67,7 +108,7 @@ func (s *service) Create(acc *models.Account, recipe *models.Recipe) error {
 	if recipe.Visibility == "" { // empty means public (legacy clients)
 		recipe.Visibility = models.VisibilityPublic
 	}
-	return s.Insert(recipe)
+	return s.store.Insert(recipe)
 }
 
 // Update validates the payload and atomically replaces the recipe with the
@@ -76,7 +117,7 @@ func (s *service) Create(acc *models.Account, recipe *models.Recipe) error {
 // missing or foreign (uniform 404, anti-enumeration), a *validationError for
 // a 400, or the store error otherwise.
 func (s *service) Update(acc *models.Account, id models.RecipeID, recipe *models.Recipe) error {
-	existing := s.GetByOwner(id, acc.ID)
+	existing := s.store.GetByOwner(id, acc.ID)
 	if existing.ID == models.InvalidRecipeID() {
 		return ErrNotFoundOrNotOwned
 	}
@@ -91,7 +132,7 @@ func (s *service) Update(acc *models.Account, id models.RecipeID, recipe *models
 	}
 	recipe.ID = id
 	recipe.Owner = existing.Owner
-	return s.UpdateByOwner(id, acc.ID, recipe)
+	return s.store.UpdateByOwner(id, acc.ID, recipe)
 }
 
 // scaleToServings scales the recipe to the requested servings; a non-positive

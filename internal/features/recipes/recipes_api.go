@@ -74,7 +74,7 @@ func (rAPI *API) prepareV1API() {
 		return
 	}
 
-	if rAPI.service == nil || rAPI.service.RecipeStore == nil {
+	if rAPI.service == nil || rAPI.service.store == nil {
 		log.WithField("Component", "Recipes API").Fatal("No persistence defined")
 		return
 	}
