@@ -82,22 +82,28 @@ func validRecipe() *models.Recipe {
 var _ = Describe("Validation Service", func() {
 
 	Context("validateRecipe", func() {
+		var svc *ValidationService
+
+		BeforeEach(func() {
+			svc = NewValidationService(nil, nil)
+		})
+
 		It("accepts a valid recipe", func() {
-			Expect(validateRecipe(validRecipe())).To(BeNil())
+			Expect(svc.validateRecipe(validRecipe())).To(BeNil())
 		})
 
 		It("accepts the boundary servings values 1 and 100", func() {
 			recipe := validRecipe()
 			recipe.Servings = 1
-			Expect(validateRecipe(recipe)).To(BeNil())
+			Expect(svc.validateRecipe(recipe)).To(BeNil())
 			recipe.Servings = 100
-			Expect(validateRecipe(recipe)).To(BeNil())
+			Expect(svc.validateRecipe(recipe)).To(BeNil())
 		})
 
 		It("rejects a name that is too long", func() {
 			recipe := validRecipe()
 			recipe.Name = strings.Repeat("a", MaxRecipeNameLength+1)
-			Expect(validateRecipe(recipe)).To(Equal(server.H{
+			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
 				"error":      "recipe name too long",
 				"max_length": MaxRecipeNameLength,
 			}))
@@ -106,7 +112,7 @@ var _ = Describe("Validation Service", func() {
 		It("rejects a description that is too long", func() {
 			recipe := validRecipe()
 			recipe.Description = strings.Repeat("a", MaxRecipeDescLength+1)
-			Expect(validateRecipe(recipe)).To(Equal(server.H{
+			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
 				"error":      "recipe description too long",
 				"max_length": MaxRecipeDescLength,
 			}))
@@ -115,7 +121,7 @@ var _ = Describe("Validation Service", func() {
 		It("rejects servings below 1", func() {
 			recipe := validRecipe()
 			recipe.Servings = 0
-			Expect(validateRecipe(recipe)).To(Equal(server.H{
+			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
 				"error": "servings must be between 1 and 100",
 			}))
 		})
@@ -123,7 +129,7 @@ var _ = Describe("Validation Service", func() {
 		It("rejects servings above 100", func() {
 			recipe := validRecipe()
 			recipe.Servings = 101
-			Expect(validateRecipe(recipe)).To(Equal(server.H{
+			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
 				"error": "servings must be between 1 and 100",
 			}))
 		})
@@ -134,7 +140,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("sets the owner name when the account exists", func() {
 			repo := newStubAccountRepository(&models.Account{ID: ownerID, Name: "Alice"})
-			svc := NewService(nil, repo)
+			svc := NewValidationService(nil, repo)
 			recipe := &models.Recipe{Owner: ownerID}
 
 			svc.populateOwnerName(recipe)
@@ -144,7 +150,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("does nothing for the nil-UUID (dev mode) owner", func() {
 			repo := newStubAccountRepository()
-			svc := NewService(nil, repo)
+			svc := NewValidationService(nil, repo)
 			recipe := &models.Recipe{Owner: models.AccID(uuid.Nil)}
 
 			svc.populateOwnerName(recipe)
@@ -155,7 +161,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("leaves the name empty when the account is not found", func() {
 			repo := newStubAccountRepository()
-			svc := NewService(nil, repo)
+			svc := NewValidationService(nil, repo)
 			recipe := &models.Recipe{Owner: ownerID}
 
 			svc.populateOwnerName(recipe)
@@ -164,7 +170,7 @@ var _ = Describe("Validation Service", func() {
 		})
 
 		It("does nothing when no accounts repository is configured", func() {
-			svc := NewService(nil, nil)
+			svc := NewValidationService(nil, nil)
 			recipe := &models.Recipe{Owner: ownerID}
 
 			svc.populateOwnerName(recipe)
@@ -181,7 +187,7 @@ var _ = Describe("Validation Service", func() {
 				&models.Account{ID: aliceID, Name: "Alice"},
 				&models.Account{ID: bobID, Name: "Bob"},
 			)
-			svc := NewService(nil, repo)
+			svc := NewValidationService(nil, repo)
 			recipes := []*models.Recipe{
 				{Owner: aliceID},
 				{Owner: bobID},
@@ -200,7 +206,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("leaves names empty for unknown owners", func() {
 			repo := newStubAccountRepository()
-			svc := NewService(nil, repo)
+			svc := NewValidationService(nil, repo)
 			recipes := []*models.Recipe{{Owner: models.AccID(uuid.New())}}
 
 			svc.populateOwnerNames(recipes)
@@ -209,7 +215,7 @@ var _ = Describe("Validation Service", func() {
 		})
 
 		It("does nothing when no accounts repository is configured", func() {
-			svc := NewService(nil, nil)
+			svc := NewValidationService(nil, nil)
 			recipes := []*models.Recipe{{Owner: models.AccID(uuid.New())}}
 
 			svc.populateOwnerNames(recipes)

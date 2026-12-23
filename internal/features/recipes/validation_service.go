@@ -9,25 +9,25 @@ import (
 	"github.com/ottenwbe/recipes-manager/models"
 )
 
-// Service is the business-logic layer between the recipes HTTP API and the
-// persistence layer. It embeds the account-scoped RecipeDB (so all scoped
-// read/mutation methods are promoted) and adds the cross-cutting concerns
-// the API needs, such as owner-name population.
-type Service struct {
+// ValidationService is the business-logic layer between the recipes HTTP API
+// and the persistence layer. It embeds the account-scoped RecipeDB (so all
+// scoped read/mutation methods are promoted) and adds the cross-cutting
+// concerns the API needs, such as payload validation and owner-name population.
+type ValidationService struct {
 	RecipeDB
 	accounts account.AccountRepository
 }
 
-// NewService creates the recipes service on top of the shared recipe database.
-func NewService(db RecipeDB, accounts account.AccountRepository) *Service {
-	return &Service{RecipeDB: db, accounts: accounts}
+// NewValidationService creates the recipes validation service on top of the shared recipe database.
+func NewValidationService(db RecipeDB, accounts account.AccountRepository) *ValidationService {
+	return &ValidationService{RecipeDB: db, accounts: accounts}
 }
 
 // validateRecipe validates a client-provided recipe payload against the
 // security constants. On failure it returns the error body for the 400
 // response; nil means the payload is valid.
 // Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0.
-func validateRecipe(recipe *models.Recipe) server.H {
+func (s *ValidationService) validateRecipe(recipe *models.Recipe) server.H {
 	if len(recipe.Name) > MaxRecipeNameLength {
 		return server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength}
 	}
@@ -43,7 +43,7 @@ func validateRecipe(recipe *models.Recipe) server.H {
 // populateOwnerName sets recipe.OwnerName from the accounts repository when
 // the recipe has a non-nil owner. It is a no-op in dev mode (nil-UUID owner)
 // or when no accounts repository is configured.
-func (s *Service) populateOwnerName(recipe *models.Recipe) {
+func (s *ValidationService) populateOwnerName(recipe *models.Recipe) {
 	if s.accounts == nil || recipe == nil || recipe.Owner == models.AccID(uuid.Nil) {
 		return
 	}
@@ -53,7 +53,7 @@ func (s *Service) populateOwnerName(recipe *models.Recipe) {
 }
 
 // populateOwnerNames adds the owner's name to each recipe by looking up the account
-func (s *Service) populateOwnerNames(recipes []*models.Recipe) {
+func (s *ValidationService) populateOwnerNames(recipes []*models.Recipe) {
 	if s.accounts == nil {
 		return
 	}

@@ -46,7 +46,7 @@ const (
 // API for recipes
 type API struct {
 	handler server.Handler
-	service *Service
+	service *ValidationService
 }
 
 // AddRecipesAPIToHandler constructs an API for recipes
@@ -54,7 +54,7 @@ func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeDB, accountR
 
 	api := &API{
 		handler: handler,
-		service: NewService(recipesDB, accountRepo),
+		service: NewValidationService(recipesDB, accountRepo),
 	}
 
 	api.prepareAPI()
@@ -385,7 +385,7 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 	}
 
 	// 3. Validate input using security constants
-	if body := validateRecipe(&recipe); body != nil {
+	if body := rAPI.service.validateRecipe(&recipe); body != nil {
 		c.JSON(http.StatusBadRequest, body)
 		return
 	}
@@ -438,7 +438,7 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 	}
 
 	// SECURITY: Enforce input validation using security constants
-	if body := validateRecipe(&recipe); body != nil {
+	if body := rAPI.service.validateRecipe(&recipe); body != nil {
 		c.JSON(http.StatusBadRequest, body)
 		return
 	}
