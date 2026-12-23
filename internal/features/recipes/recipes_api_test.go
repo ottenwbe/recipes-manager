@@ -91,6 +91,18 @@ var _ = Describe("recipesAPI", func() {
 			Expect(resp.StatusCode).To(Equal(400))
 		})
 
+		It("returns 400 when a search parameter is too long", func() {
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?name=" + strings.Repeat("a", MaxSearchQueryLength+1))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(400))
+		})
+
+		It("returns 400 when an ingredient search parameter is too long", func() {
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?ingredient=" + strings.Repeat("a", MaxSearchQueryLength+1))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(400))
+		})
+
 		It("should be able to filter by name", func() {
 
 			createRandomRecipes(5, recipes)
@@ -214,6 +226,12 @@ var _ = Describe("recipesAPI", func() {
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + models.InvalidRecipeID().String() + "/pictures")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(404))
+		})
+
+		It("returns 400 when the picture name is too long", func() {
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + models.InvalidRecipeID().String() + "/pictures/" + strings.Repeat("a", MaxPictureNameLength+1))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(400))
 		})
 
 		It("returns all pictures of a persisted recipe", func() {
@@ -367,6 +385,28 @@ var _ = Describe("recipesAPI", func() {
 			Expect(resp.StatusCode).To(Equal(201))
 			Expect(retrievedRecipe.Servings).To(Equal(recipe.Servings))
 			Expect(retrievedRecipe.Description).To(Equal(recipe.Description))
+		})
+
+		It("returns 400 for an empty recipe name", func() {
+			recipes.Clear()
+
+			recipe := models.Recipe{Servings: 2, Description: "no name"}
+			recipeJSON, _ := json.Marshal(recipe)
+
+			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(400))
+		})
+
+		It("returns 400 for an invalid visibility value", func() {
+			recipes.Clear()
+
+			recipe := models.Recipe{Servings: 2, Name: "vis", Description: "desc", Visibility: "bogus"}
+			recipeJSON, _ := json.Marshal(recipe)
+
+			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(400))
 		})
 	})
 

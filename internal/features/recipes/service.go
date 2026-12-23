@@ -67,8 +67,13 @@ func (s *service) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
 // validateRecipe validates a client-provided recipe payload against the
 // security constants. On failure it returns the error body for the 400
 // response; nil means the payload is valid.
+// Callers must normalize Visibility (empty -> public) before calling, so that
+// only explicit values are checked here.
 // Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0.
 func (s *service) validateRecipe(recipe *models.Recipe) server.H {
+	if recipe.Name == "" {
+		return server.H{"error": "recipe name is required"}
+	}
 	if len(recipe.Name) > MaxRecipeNameLength {
 		return server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength}
 	}
@@ -77,6 +82,9 @@ func (s *service) validateRecipe(recipe *models.Recipe) server.H {
 	}
 	if recipe.Servings < 1 || recipe.Servings > 100 {
 		return server.H{"error": "servings must be between 1 and 100"}
+	}
+	if recipe.Visibility != models.VisibilityPublic && recipe.Visibility != models.VisibilityPrivate {
+		return server.H{"error": "invalid visibility value"}
 	}
 	return nil
 }
@@ -99,15 +107,15 @@ func (e *validationError) Error() string {
 // the nil-UUID placeholder), defaults visibility to public and persists the
 // recipe. Returns a *validationError for a 400, or the store error otherwise.
 func (s *service) Create(acc *models.Account, recipe *models.Recipe) error {
+	if recipe.Visibility == "" { // empty means public (legacy clients)
+		recipe.Visibility = models.VisibilityPublic
+	}
 	if body := s.validateRecipe(recipe); body != nil {
 		return &validationError{body}
 	}
 	recipe.ID = models.NewRecipeID() // backend assigns the ID, ignoring any client-provided one
 	recipe.Owner = acc.ID
 	recipe.OwnerName = acc.Name
-	if recipe.Visibility == "" { // empty means public (legacy clients)
-		recipe.Visibility = models.VisibilityPublic
-	}
 	return s.store.Insert(recipe)
 }
 
@@ -121,14 +129,11 @@ func (s *service) Update(acc *models.Account, id models.RecipeID, recipe *models
 	if existing.ID == models.InvalidRecipeID() {
 		return ErrNotFoundOrNotOwned
 	}
-	if body := s.validateRecipe(recipe); body != nil {
-		return &validationError{body}
-	}
 	if recipe.Visibility == "" { // empty means public (legacy clients)
 		recipe.Visibility = models.VisibilityPublic
 	}
-	if recipe.Visibility != models.VisibilityPublic && recipe.Visibility != models.VisibilityPrivate {
-		return &validationError{server.H{"error": "invalid visibility value", "id": id}}
+	if body := s.validateRecipe(recipe); body != nil {
+		return &validationError{body}
 	}
 	recipe.ID = id
 	recipe.Owner = existing.Owner

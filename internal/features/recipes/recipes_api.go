@@ -139,6 +139,7 @@ func (rAPI *API) getNumberOfRecipes(c *server.APICallContext) {
 // @Param name path string true "Name of Picture"
 // @Produce json
 // @Success 200 {object} models.RecipePicture
+// @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe}/pictures/{name} [get]
@@ -150,6 +151,10 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
 	name := c.Param(NAME)
+	if len(name) > MaxPictureNameLength {
+		c.JSON(http.StatusBadRequest, server.H{"error": "picture name too long", "max_length": MaxPictureNameLength})
+		return
+	}
 
 	// The scoped Picture call only returns a picture when the recipe is
 	// accessible to the account (public or owned). A missing recipe, a
@@ -262,7 +267,7 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 	searchFilter, err := extractSearchFilter(query)
 	if err != nil {
 		log.WithError(err).Warn("Invalid search query parameter")
-		c.JSON(http.StatusBadRequest, server.H{"error": "invalid owner parameter"})
+		c.JSON(http.StatusBadRequest, server.H{"error": "invalid search parameter"})
 		return
 	}
 
@@ -540,12 +545,21 @@ func extractSearchFilter(query url.Values) (*models.RecipeSearchFilter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &models.RecipeSearchFilter{
+	filter := &models.RecipeSearchFilter{
 		Ingredient:  extractIngredientSearchArray(query),
 		Name:        extractSearchString(query, NAME),
 		Description: extractSearchString(query, DESCRIPTION),
 		Owner:       owner,
-	}, nil
+	}
+	if len(filter.Name) > MaxSearchQueryLength || len(filter.Description) > MaxSearchQueryLength {
+		return nil, fmt.Errorf("search query too long (max %d characters)", MaxSearchQueryLength)
+	}
+	for _, ingredient := range filter.Ingredient {
+		if len(ingredient) > MaxSearchQueryLength {
+			return nil, fmt.Errorf("ingredient search too long (max %d characters)", MaxSearchQueryLength)
+		}
+	}
+	return filter, nil
 }
 
 // extractOwner parses the optional "owner" query parameter. It returns the

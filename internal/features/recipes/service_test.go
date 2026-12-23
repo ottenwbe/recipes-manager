@@ -76,6 +76,7 @@ func validRecipe() *models.Recipe {
 		Name:        "Test Recipe",
 		Description: "Test Description",
 		Servings:    4,
+		Visibility:  models.VisibilityPublic,
 	}
 }
 
@@ -170,6 +171,28 @@ var _ = Describe("Validation Service", func() {
 			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
 				"error": "servings must be between 1 and 100",
 			}))
+		})
+
+		It("rejects an empty name", func() {
+			recipe := validRecipe()
+			recipe.Name = ""
+			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
+				"error": "recipe name is required",
+			}))
+		})
+
+		It("rejects an invalid visibility value", func() {
+			recipe := validRecipe()
+			recipe.Visibility = "bogus"
+			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
+				"error": "invalid visibility value",
+			}))
+		})
+
+		It("accepts public and private visibility", func() {
+			recipe := validRecipe()
+			recipe.Visibility = models.VisibilityPrivate
+			Expect(svc.validateRecipe(recipe)).To(BeNil())
 		})
 	})
 
