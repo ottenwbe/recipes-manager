@@ -4,6 +4,7 @@ package recipes
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -141,19 +142,17 @@ var _ = Describe("Validation Service", func() {
 
 		It("rejects a name that is too long", func() {
 			recipe := validRecipe()
-			recipe.Name = strings.Repeat("a", MaxRecipeNameLength+1)
+			recipe.Name = strings.Repeat("a", models.MaxRecipeNameLength+1)
 			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
-				"error":      "recipe name too long",
-				"max_length": MaxRecipeNameLength,
+				"error": fmt.Sprintf("recipe name too long (max %d characters)", models.MaxRecipeNameLength),
 			}))
 		})
 
 		It("rejects a description that is too long", func() {
 			recipe := validRecipe()
-			recipe.Description = strings.Repeat("a", MaxRecipeDescLength+1)
+			recipe.Description = strings.Repeat("a", models.MaxRecipeDescLength+1)
 			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
-				"error":      "recipe description too long",
-				"max_length": MaxRecipeDescLength,
+				"error": fmt.Sprintf("recipe description too long (max %d characters)", models.MaxRecipeDescLength),
 			}))
 		})
 

@@ -270,12 +270,21 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 
 	// Sync recipes from source to database
 	syncedCount := 0
+	skippedCount := 0
 	for _, recipe := range accountRecipes.List() {
 		if recipe == nil {
 			continue
 		}
 		// Imported recipes are always owned by the importing account
 		recipe.Owner = accountID
+
+		// The same model invariants as the API write path; invalid source
+		// recipes are skipped (one bad document must not block the import)
+		if err := recipe.Validate(); err != nil {
+			log.WithError(err).WithField("recipeID", recipe.ID).Warn("Skipping invalid recipe from source")
+			skippedCount++
+			continue
+		}
 
 		// Try to insert; on duplicate ID only update if we own the recipe
 		if err := s.recipeService.Insert(recipe); err != nil {
@@ -292,6 +301,10 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 			if pic == nil {
 				continue
 			}
+			if err := pic.Validate(); err != nil {
+				log.WithError(err).WithField("pictureName", pic.Name).Warn("Skipping invalid picture from source")
+				continue
+			}
 			if err := s.recipeService.AddPicture(pic, accountID); err != nil {
 				log.WithError(err).Error("Could not synchronize a picture to the db")
 			}
@@ -300,9 +313,10 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 	}
 
 	log.WithFields(log.Fields{
-		"accountID":   accountID,
-		"sourceID":    sourceID,
-		"syncedCount": syncedCount,
+		"accountID":    accountID,
+		"sourceID":     sourceID,
+		"syncedCount":  syncedCount,
+		"skippedCount": skippedCount,
 	}).Info("Synced recipes from account source")
 
 	return syncedCount, nil

@@ -4,6 +4,7 @@ package sources
 
 import (
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -250,6 +251,30 @@ var _ = Describe("SyncService", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(as.SyncStatus).To(Equal(models.SyncStatusSynced))
 		Expect(as.LastSyncOperation).To(Equal(models.SyncOperationImport))
+	})
+
+	It("skips invalid recipes and pictures instead of failing the sync", func() {
+		valid := &models.Recipe{ID: models.NewRecipeID(), Name: "ok", Servings: 1}
+		invalid := &models.Recipe{ID: models.NewRecipeID(), Name: "", Servings: 1} // empty name
+		client.recipesForAccount[accID] = &fakeRecipes{
+			list: []*models.Recipe{valid, invalid},
+			pictures: map[models.RecipeID]map[string]*models.RecipePicture{
+				valid.ID: {
+					"good": {ID: valid.ID, Name: "good", Picture: "base64"},
+					strings.Repeat("a", models.MaxPictureNameLength+1): {ID: valid.ID, Name: strings.Repeat("a", models.MaxPictureNameLength+1), Picture: "base64"},
+				},
+			},
+		}
+
+		count, err := service.SyncWithCount(accID, srcID)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(count).To(Equal(1))
+
+		owned := db.ListByOwner(accID)
+		Expect(owned).To(HaveLen(1))
+		Expect(owned[0].Name).To(Equal("ok"))
+		Expect(db.pictures).To(HaveLen(1))
+		Expect(db.pictures[0].Name).To(Equal("good"))
 	})
 
 	It("fails when the source is disabled", func() {

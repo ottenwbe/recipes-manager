@@ -35,12 +35,13 @@ const (
 	OWNER = "owner"
 )
 
-// Security Constants for input validation
+// Security Constants for input validation.
+// The recipe payload limits (MaxRecipeNameLength, MaxRecipeDescLength,
+// MaxPictureNameLength, ingredient limits) live in models/validation.go so
+// the API and the sync/import path share them; only the HTTP-layer query
+// limit is defined here.
 const (
-	MaxRecipeNameLength  = 200
-	MaxRecipeDescLength  = 5000
 	MaxSearchQueryLength = 200
-	MaxPictureNameLength = 255
 )
 
 // API for recipes
@@ -151,8 +152,8 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
 	name := c.Param(NAME)
-	if len(name) > MaxPictureNameLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "picture name too long", "max_length": MaxPictureNameLength})
+	if len(name) > models.MaxPictureNameLength {
+		c.JSON(http.StatusBadRequest, server.H{"error": "picture name too long", "max_length": models.MaxPictureNameLength})
 		return
 	}
 

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: MIT
+
+package models
+
+import (
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func validRecipeForValidation() *Recipe {
+	return &Recipe{
+		ID:          NewRecipeID(),
+		Name:        "Test Recipe",
+		Description: "Test Description",
+		Servings:    4,
+		Visibility:  VisibilityPublic,
+		Ingredients: []Ingredients{{Name: "flour", Amount: 100, Unit: "g"}},
+	}
+}
+
+var _ = Describe("Recipe validation", func() {
+	It("accepts a valid recipe", func() {
+		Expect(validRecipeForValidation().Validate()).To(Succeed())
+	})
+
+	It("accepts empty visibility (normalized to public on write)", func() {
+		recipe := validRecipeForValidation()
+		recipe.Visibility = ""
+		Expect(recipe.Validate()).To(Succeed())
+	})
+
+	It("rejects an empty name", func() {
+		recipe := validRecipeForValidation()
+		recipe.Name = ""
+		Expect(recipe.Validate()).To(MatchError("recipe name is required"))
+	})
+
+	It("rejects a name that is too long", func() {
+		recipe := validRecipeForValidation()
+		recipe.Name = strings.Repeat("a", MaxRecipeNameLength+1)
+		Expect(recipe.Validate()).To(MatchError(ContainSubstring("recipe name too long")))
+	})
+
+	It("rejects a description that is too long", func() {
+		recipe := validRecipeForValidation()
+		recipe.Description = strings.Repeat("a", MaxRecipeDescLength+1)
+		Expect(recipe.Validate()).To(MatchError(ContainSubstring("recipe description too long")))
+	})
+
+	It("rejects servings outside 1-100", func() {
+		recipe := validRecipeForValidation()
+		recipe.Servings = 0
+		Expect(recipe.Validate()).To(MatchError("servings must be between 1 and 100"))
+		recipe.Servings = 101
+		Expect(recipe.Validate()).To(MatchError("servings must be between 1 and 100"))
+	})
+
+	It("rejects an invalid visibility value", func() {
+		recipe := validRecipeForValidation()
+		recipe.Visibility = "bogus"
+		Expect(recipe.Validate()).To(MatchError("invalid visibility value"))
+	})
+
+	It("rejects too many ingredients", func() {
+		recipe := validRecipeForValidation()
+		recipe.Ingredients = make([]Ingredients, MaxIngredientsPerRecipe+1)
+		Expect(recipe.Validate()).To(MatchError(ContainSubstring("too many ingredients")))
+	})
+
+	It("rejects an ingredient name or unit that is too long", func() {
+		recipe := validRecipeForValidation()
+		recipe.Ingredients[0].Name = strings.Repeat("a", MaxIngredientNameLength+1)
+		Expect(recipe.Validate()).To(MatchError(ContainSubstring("ingredient name too long")))
+		recipe = validRecipeForValidation()
+		recipe.Ingredients[0].Unit = strings.Repeat("a", MaxIngredientUnitLength+1)
+		Expect(recipe.Validate()).To(MatchError(ContainSubstring("ingredient unit too long")))
+	})
+
+	It("rejects a negative ingredient amount", func() {
+		recipe := validRecipeForValidation()
+		recipe.Ingredients[0].Amount = -1
+		Expect(recipe.Validate()).To(MatchError("ingredient amount must not be negative"))
+	})
+})
+
+var _ = Describe("RecipePicture validation", func() {
+	It("accepts a valid picture", func() {
+		Expect((&RecipePicture{ID: NewRecipeID(), Name: "pic", Picture: "base64"}).Validate()).To(Succeed())
+	})
+
+	It("rejects a name that is too long", func() {
+		pic := &RecipePicture{ID: NewRecipeID(), Name: strings.Repeat("a", MaxPictureNameLength+1)}
+		Expect(pic.Validate()).To(MatchError(ContainSubstring("picture name too long")))
+	})
+})

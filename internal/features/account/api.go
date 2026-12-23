@@ -23,15 +23,13 @@ import (
 // Security Constants
 const (
 	MaxFileSize = 10 * 1024 * 1024 // 10MB
-	// MaxIngredientLength caps a single ingredient name.
-	MaxIngredientLength = 100
 	// AllowedRedirectHostsCfg configures the redirect allowlist.
 	AllowedRedirectHostsCfg = "account.allowed_redirect_hosts"
 )
 
-// The recipe payload limits (MaxRecipeNameLength, MaxRecipeDescLength,
-// MaxSearchQueryLength, MaxPictureNameLength) are owned by the recipes
-// feature (internal/features/recipes) and must not be duplicated here.
+// The recipe payload limits (name/description/picture/ingredient lengths) are
+// owned by the models package (models/validation.go) and must not be
+// duplicated here.
 
 // isSafeRedirect validates that a redirect URL is safe (no open redirect)
 // Only allows relative URLs or URLs to allowed hosts.

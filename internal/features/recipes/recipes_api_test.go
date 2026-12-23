@@ -229,7 +229,7 @@ var _ = Describe("recipesAPI", func() {
 		})
 
 		It("returns 400 when the picture name is too long", func() {
-			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + models.InvalidRecipeID().String() + "/pictures/" + strings.Repeat("a", MaxPictureNameLength+1))
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + models.InvalidRecipeID().String() + "/pictures/" + strings.Repeat("a", models.MaxPictureNameLength+1))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(400))
 		})

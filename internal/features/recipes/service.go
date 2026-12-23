@@ -64,27 +64,12 @@ func (s *service) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
 	return s.store.RemoveByOwner(id, owner)
 }
 
-// validateRecipe validates a client-provided recipe payload against the
-// security constants. On failure it returns the error body for the 400
-// response; nil means the payload is valid.
-// Callers must normalize Visibility (empty -> public) before calling, so that
-// only explicit values are checked here.
-// Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0.
+// validateRecipe validates a client-provided recipe payload via the model's
+// own invariants (models.Recipe.Validate). On failure it returns the error
+// body for the 400 response; nil means the payload is valid.
 func (s *service) validateRecipe(recipe *models.Recipe) server.H {
-	if recipe.Name == "" {
-		return server.H{"error": "recipe name is required"}
-	}
-	if len(recipe.Name) > MaxRecipeNameLength {
-		return server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength}
-	}
-	if len(recipe.Description) > MaxRecipeDescLength {
-		return server.H{"error": "recipe description too long", "max_length": MaxRecipeDescLength}
-	}
-	if recipe.Servings < 1 || recipe.Servings > 100 {
-		return server.H{"error": "servings must be between 1 and 100"}
-	}
-	if recipe.Visibility != models.VisibilityPublic && recipe.Visibility != models.VisibilityPrivate {
-		return server.H{"error": "invalid visibility value"}
+	if err := recipe.Validate(); err != nil {
+		return server.H{"error": err.Error()}
 	}
 	return nil
 }
