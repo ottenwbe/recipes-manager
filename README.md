@@ -393,7 +393,7 @@ If you are interested in the outcome, feel free to contribute; this work is publ
 
 **Project Status**: Alpha — by now this project exists only for learning purposes, not in productive use; it will not leave the alpha state.
 
-Later changes and improvements have been supported by opencode and other AI Agents.
+Later changes and improvements have been supported by opencode and other AI Agents (e.g., Mistral's Vibe and GitHub's Copilot).
 
 ## Notice
 
