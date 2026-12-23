@@ -203,9 +203,7 @@ func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 	// Populate owner name
 	rAPI.service.populateOwnerName(recipe)
 
-	if servings > 0 {
-		recipe.ScaleTo(servings)
-	}
+	rAPI.service.scaleToServings(recipe, servings)
 
 	c.JSON(http.StatusOK, recipe)
 }
@@ -340,9 +338,7 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 	// Populate owner name
 	rAPI.service.populateOwnerName(recipe)
 
-	if servings > 0 {
-		recipe.ScaleTo(servings)
-	}
+	rAPI.service.scaleToServings(recipe, servings)
 
 	c.JSON(http.StatusOK, recipe)
 }
@@ -369,50 +365,17 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
 	log.WithField("id", recipeID).Debug("Put models.Recipe called")
 
-	// 1. Check if the recipe exists and is owned by the account; a foreign
-	// or missing recipe yields a uniform 404 (anti-enumeration)
-	existing := rAPI.service.GetByOwner(recipeID, acc.ID)
-	if existing.ID == models.InvalidRecipeID() {
-		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
-		return
-	}
-
-	// 2. Bind the request body
 	var recipe models.Recipe
 	if err := c.BindJSON(&recipe); err != nil {
 		c.JSON(http.StatusBadRequest, server.H{"error": "invalid json format"})
 		return
 	}
 
-	// 3. Validate input using security constants
-	if body := rAPI.service.validateRecipe(&recipe); body != nil {
-		c.JSON(http.StatusBadRequest, body)
+	if err := rAPI.service.Update(acc, recipeID, &recipe); err != nil {
+		writeServiceError(c, err, "could not update recipe")
 		return
 	}
-	// Validate/normalize visibility: empty means public (legacy clients)
-	if recipe.Visibility == "" {
-		recipe.Visibility = models.VisibilityPublic
-	}
-	if recipe.Visibility != models.VisibilityPublic && recipe.Visibility != models.VisibilityPrivate {
-		c.JSON(http.StatusBadRequest, server.H{"error": "invalid visibility value", "id": recipeID})
-		return
-	}
-
-	// 4. Perform the update; the ID from the URL is authoritative and the
-	// owner cannot be changed via update. UpdateByOwner makes the ownership
-	// check atomic with the update (race-safe); it maps to the same uniform
-	// 404 as the pre-check above.
-	recipe.ID = recipeID          // Ensure the ID from the URL is used, not from the body
-	recipe.Owner = existing.Owner // The owner cannot be changed via update
-	if err := rAPI.service.UpdateByOwner(recipeID, acc.ID, &recipe); err != nil {
-		if errors.Is(err, ErrNotFoundOrNotOwned) {
-			c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, server.H{"error": "could not update recipe"})
-	} else {
-		c.Status(http.StatusNoContent)
-	}
+	c.Status(http.StatusNoContent)
 }
 
 // postRecipes example
@@ -437,25 +400,11 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 		return
 	}
 
-	// SECURITY: Enforce input validation using security constants
-	if body := rAPI.service.validateRecipe(&recipe); body != nil {
-		c.JSON(http.StatusBadRequest, body)
+	if err := rAPI.service.Create(acc, &recipe); err != nil {
+		writeServiceError(c, err, "could not persist recipe")
 		return
 	}
-
-	recipe.ID = models.NewRecipeID() // Assign a new ID, ignoring any client-provided ID
-	// Owner is always the authenticated account (dev mode yields the nil-UUID placeholder)
-	recipe.Owner = acc.ID
-	recipe.OwnerName = acc.Name
-	// Set default visibility to public if not specified
-	if recipe.Visibility == "" {
-		recipe.Visibility = models.VisibilityPublic
-	}
-	if err := rAPI.service.Insert(&recipe); err != nil {
-		c.JSON(http.StatusInternalServerError, server.H{"error": "could not persist recipe"})
-	} else {
-		c.JSON(http.StatusCreated, recipe)
-	}
+	c.JSON(http.StatusCreated, recipe)
 }
 
 // deleteRecipe example
@@ -538,6 +487,23 @@ func requireAccount(c *server.APICallContext) (*models.Account, bool) {
 		return nil, false
 	}
 	return acc, true
+}
+
+// writeServiceError maps a service error to the HTTP response: a
+// *validationError becomes a 400 with its body, ErrNotFoundOrNotOwned the
+// uniform 404 (anti-enumeration), anything else a 500 with fallbackMsg.
+func writeServiceError(c *server.APICallContext, err error, fallbackMsg string) {
+	var ve *validationError
+	if errors.As(err, &ve) {
+		c.JSON(http.StatusBadRequest, ve.body)
+		return
+	}
+	if errors.Is(err, ErrNotFoundOrNotOwned) {
+		c.JSON(http.StatusNotFound, server.H{"error": "resource not found"})
+		return
+	}
+	log.WithError(err).Error("Recipe service operation failed")
+	c.JSON(http.StatusInternalServerError, server.H{"error": fallbackMsg})
 }
 
 // extractServings parses the optional "servings" query parameter. It returns

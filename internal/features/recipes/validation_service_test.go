@@ -79,6 +79,44 @@ func validRecipe() *models.Recipe {
 	}
 }
 
+// fakeStore implements RecipeStore by embedding the interface (unimplemented
+// methods panic if called) and overriding only what Create/Update touch.
+type fakeStore struct {
+	RecipeStore
+	byOwner   map[models.RecipeID]*models.Recipe
+	inserted  *models.Recipe
+	updated   *models.Recipe
+	insertErr error
+}
+
+func newFakeStore(existing ...*models.Recipe) *fakeStore {
+	f := &fakeStore{byOwner: map[models.RecipeID]*models.Recipe{}}
+	for _, r := range existing {
+		f.byOwner[r.ID] = r
+	}
+	return f
+}
+
+func (f *fakeStore) GetByOwner(id models.RecipeID, owner models.AccID) *models.Recipe {
+	if r, ok := f.byOwner[id]; ok && r.Owner == owner {
+		return r
+	}
+	return models.NewInvalidRecipe()
+}
+
+func (f *fakeStore) Insert(recipe *models.Recipe) error {
+	f.inserted = recipe
+	return f.insertErr
+}
+
+func (f *fakeStore) UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
+	if r, ok := f.byOwner[id]; !ok || r.Owner != owner {
+		return ErrNotFoundOrNotOwned
+	}
+	f.updated = recipe
+	return nil
+}
+
 var _ = Describe("Validation Service", func() {
 
 	Context("validateRecipe", func() {
@@ -132,6 +170,118 @@ var _ = Describe("Validation Service", func() {
 			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
 				"error": "servings must be between 1 and 100",
 			}))
+		})
+	})
+
+	Context("Create", func() {
+		acc := &models.Account{ID: models.AccID(uuid.New()), Name: "Alice"}
+
+		It("stamps id, owner and owner name, defaults visibility and inserts", func() {
+			store := newFakeStore()
+			svc := newService(store, nil)
+			recipe := validRecipe()
+			recipe.ID = models.NewRecipeID() // client-provided ID must be overridden
+
+			Expect(svc.Create(acc, recipe)).To(Succeed())
+
+			Expect(store.inserted).To(Equal(recipe))
+			Expect(recipe.ID).ToNot(Equal(models.InvalidRecipeID()))
+			Expect(recipe.Owner).To(Equal(acc.ID))
+			Expect(recipe.OwnerName).To(Equal("Alice"))
+			Expect(recipe.Visibility).To(Equal(models.VisibilityPublic))
+		})
+
+		It("returns a validation error and does not insert for an invalid payload", func() {
+			store := newFakeStore()
+			svc := newService(store, nil)
+			recipe := validRecipe()
+			recipe.Servings = 0
+
+			err := svc.Create(acc, recipe)
+
+			var ve *validationError
+			Expect(errors.As(err, &ve)).To(BeTrue())
+			Expect(ve.body).To(Equal(server.H{"error": "servings must be between 1 and 100"}))
+			Expect(store.inserted).To(BeNil())
+		})
+
+		It("propagates the store error", func() {
+			store := newFakeStore()
+			store.insertErr = errors.New("db down")
+			svc := newService(store, nil)
+
+			Expect(svc.Create(acc, validRecipe())).To(MatchError("db down"))
+		})
+	})
+
+	Context("Update", func() {
+		acc := &models.Account{ID: models.AccID(uuid.New()), Name: "Alice"}
+
+		It("stamps the authoritative id and the existing owner, then updates", func() {
+			existing := &models.Recipe{ID: models.NewRecipeID(), Owner: acc.ID, Servings: 2}
+			store := newFakeStore(existing)
+			svc := newService(store, nil)
+			recipe := validRecipe()
+			recipe.Owner = models.AccID(uuid.New()) // must be overridden with the existing owner
+
+			Expect(svc.Update(acc, existing.ID, recipe)).To(Succeed())
+
+			Expect(store.updated).To(Equal(recipe))
+			Expect(recipe.ID).To(Equal(existing.ID))
+			Expect(recipe.Owner).To(Equal(acc.ID))
+		})
+
+		It("returns ErrNotFoundOrNotOwned for a missing or foreign recipe", func() {
+			store := newFakeStore()
+			svc := newService(store, nil)
+
+			err := svc.Update(acc, models.NewRecipeID(), validRecipe())
+
+			Expect(errors.Is(err, ErrNotFoundOrNotOwned)).To(BeTrue())
+			Expect(store.updated).To(BeNil())
+		})
+
+		It("rejects an invalid visibility value", func() {
+			existing := &models.Recipe{ID: models.NewRecipeID(), Owner: acc.ID, Servings: 2}
+			store := newFakeStore(existing)
+			svc := newService(store, nil)
+			recipe := validRecipe()
+			recipe.Visibility = "bogus"
+
+			err := svc.Update(acc, existing.ID, recipe)
+
+			var ve *validationError
+			Expect(errors.As(err, &ve)).To(BeTrue())
+			Expect(store.updated).To(BeNil())
+		})
+	})
+
+	Context("scaleToServings", func() {
+		It("scales the recipe when servings is positive", func() {
+			svc := newService(nil, nil)
+			recipe := &models.Recipe{
+				Servings:    2,
+				Ingredients: []models.Ingredients{{Name: "flour", Amount: 100, Unit: "g"}},
+			}
+
+			svc.scaleToServings(recipe, 4)
+
+			Expect(recipe.Servings).To(Equal(int8(4)))
+			Expect(recipe.Ingredients[0].Amount).To(Equal(200.0))
+		})
+
+		It("leaves the recipe unchanged for non-positive servings", func() {
+			svc := newService(nil, nil)
+			recipe := &models.Recipe{
+				Servings:    2,
+				Ingredients: []models.Ingredients{{Name: "flour", Amount: 100, Unit: "g"}},
+			}
+
+			svc.scaleToServings(recipe, 0)
+			svc.scaleToServings(recipe, -1)
+
+			Expect(recipe.Servings).To(Equal(int8(2)))
+			Expect(recipe.Ingredients[0].Amount).To(Equal(100.0))
 		})
 	})
 
