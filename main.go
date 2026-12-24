@@ -157,7 +157,7 @@ func newHandler(database db.DB, recipesDB recipes.RecipeStore, srcRepository sou
 	corsOrigin := config.Config.GetString(server.CorsOriginCfg)
 	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(config.Config, accountRepo))
 
-	if err := recipes.AddRecipesAPIToHandler(handler, recipesDB, accountRepo); err != nil {
+	if err := recipes.AddRecipesAPIToHandler(handler, recipesDB, accountRepo, config.Config); err != nil {
 		return nil, err
 	}
 	sources.AddAccountSourcesAPIToHandler(handler, accountSourceService, syncService, recipesDB)

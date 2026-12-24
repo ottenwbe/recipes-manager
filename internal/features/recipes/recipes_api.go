@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/server"
 	"github.com/ottenwbe/recipes-manager/models"
@@ -17,14 +18,16 @@ import (
 type API struct {
 	handler server.Handler
 	service *service
+	cfg     config.RecipeConfig
 }
 
 // AddRecipesAPIToHandler constructs an API for recipes
-func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeStore, accountRepo account.AccountRepository) error {
+func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeStore, accountRepo account.AccountRepository, cfg config.RecipeConfig) error {
 
 	api := &API{
 		handler: handler,
 		service: newService(recipesDB, accountRepo),
+		cfg:     cfg,
 	}
 
 	api.prepareAPI()
@@ -92,7 +95,7 @@ func (rAPI *API) prepareV1API() {
 // @Failure 401 {object} map[string]string
 // @Router /recipes-count [get]
 func (rAPI *API) getNumberOfRecipes(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -114,7 +117,7 @@ func (rAPI *API) getNumberOfRecipes(c *server.APICallContext) {
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe}/pictures/{name} [get]
 func (rAPI *API) getRecipePicture(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -154,7 +157,7 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 // @Router /recipes-random [get]
 func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -194,7 +197,7 @@ func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe}/pictures [get]
 func (rAPI *API) getRecipePictures(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -227,7 +230,7 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 // @Router /recipes [get]
 func (rAPI *API) getRecipes(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -260,7 +263,7 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string
 // @Router /recipes/me [get]
 func (rAPI *API) getMyRecipes(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -285,7 +288,7 @@ func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 // @Router /recipes/{recipe} [get]
 func (rAPI *API) getRecipe(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -332,7 +335,7 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 // @Router /recipes/{recipe} [put]
 func (rAPI *API) putRecipe(c *server.APICallContext) {
 
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -364,7 +367,7 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string
 // @Router /recipes [post]
 func (rAPI *API) postRecipes(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -393,7 +396,7 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe} [delete]
 func (rAPI *API) deleteRecipe(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}

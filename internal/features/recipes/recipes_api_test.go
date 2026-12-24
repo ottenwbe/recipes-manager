@@ -46,7 +46,7 @@ var _ = BeforeSuite(func() {
 	Expect(err).ToNot(HaveOccurred())
 	recipes, err = NewRecipeStore(database)
 	Expect(err).ToNot(HaveOccurred())
-	err = AddRecipesAPIToHandler(handler, recipes, nil)
+	err = AddRecipesAPIToHandler(handler, recipes, nil, config.Config)
 	Expect(err).ToNot(HaveOccurred())
 	appServer = server.NewServerWithAddress(handler)
 	appServer.Run()

@@ -40,7 +40,7 @@ var _ = Describe("auth helpers", func() {
 			config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, false)
 
 			c, _ := newTestContext()
-			acc, err := currentAccount(c)
+			acc, err := currentAccount(c, config.Config)
 
 			Expect(err).To(MatchError("authentication required"))
 			Expect(acc).To(BeNil())
@@ -51,7 +51,7 @@ var _ = Describe("auth helpers", func() {
 			config.Config.SetDefault(auth.AllowUnauthenticatedWritesCfg, true)
 
 			c, _ := newTestContext()
-			acc, err := currentAccount(c)
+			acc, err := currentAccount(c, config.Config)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(acc).ToNot(BeNil())
@@ -62,7 +62,7 @@ var _ = Describe("auth helpers", func() {
 			config.Config.SetDefault(auth.KeycloakEnabledCfg, true)
 
 			c, _ := newTestContext()
-			acc, err := currentAccount(c)
+			acc, err := currentAccount(c, config.Config)
 
 			Expect(err).To(MatchError("authentication required"))
 			Expect(acc).To(BeNil())
@@ -73,7 +73,7 @@ var _ = Describe("auth helpers", func() {
 
 			c, _ := newTestContext()
 			c.Set(account.AccountContextKey, "not-an-account")
-			acc, err := currentAccount(c)
+			acc, err := currentAccount(c, config.Config)
 
 			Expect(err).To(MatchError("authentication required"))
 			Expect(acc).To(BeNil())
@@ -85,7 +85,7 @@ var _ = Describe("auth helpers", func() {
 			expected := models.NewAccount("alice@example.com", models.KEYCLOAK)
 			c, _ := newTestContext()
 			c.Set(account.AccountContextKey, expected)
-			acc, err := currentAccount(c)
+			acc, err := currentAccount(c, config.Config)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(acc).To(Equal(expected))
@@ -97,7 +97,7 @@ var _ = Describe("auth helpers", func() {
 			config.Config.SetDefault(auth.KeycloakEnabledCfg, true)
 
 			c, rec := newTestContext()
-			acc, ok := requireAccount(c)
+			acc, ok := requireAccount(c, config.Config)
 
 			Expect(ok).To(BeFalse())
 			Expect(acc).To(BeNil())
@@ -113,7 +113,7 @@ var _ = Describe("auth helpers", func() {
 			expected := models.NewAccount("bob@example.com", models.KEYCLOAK)
 			c, rec := newTestContext()
 			c.Set(account.AccountContextKey, expected)
-			acc, ok := requireAccount(c)
+			acc, ok := requireAccount(c, config.Config)
 
 			Expect(ok).To(BeTrue())
 			Expect(acc).To(Equal(expected))

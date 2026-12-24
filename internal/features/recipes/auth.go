@@ -23,9 +23,9 @@ import (
 // nil UUID. This keeps acc non-nil so handlers can safely use acc.ID (e.g. for
 // visibility filtering and ownership checks) without special-casing nil;
 // recipes created in dev mode are owned by the nil UUID.
-func currentAccount(c *server.APICallContext) (*models.Account, error) {
-	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
-		if !config.Config.GetBool(auth.AllowUnauthenticatedWritesCfg) {
+func currentAccount(c *server.APICallContext, cfg config.RecipeConfig) (*models.Account, error) {
+	if !cfg.GetBool(auth.KeycloakEnabledCfg) {
+		if !cfg.GetBool(auth.AllowUnauthenticatedWritesCfg) {
 			return nil, errors.New("authentication required")
 		}
 		return &models.Account{}, nil
@@ -45,7 +45,7 @@ func currentAccount(c *server.APICallContext) (*models.Account, error) {
 // authentication failure it writes the 401 response itself and returns
 // false, so handlers can simply:
 //
-//	acc, ok := requireAccount(c)
+//	acc, ok := requireAccount(c, cfg)
 //	if !ok {
 //		return
 //	}
@@ -53,8 +53,8 @@ func currentAccount(c *server.APICallContext) (*models.Account, error) {
 // It never returns a nil account together with true (currentAccount either
 // fails or returns the dev-mode placeholder), so acc is safe to use after
 // the ok check.
-func requireAccount(c *server.APICallContext) (*models.Account, bool) {
-	acc, err := currentAccount(c)
+func requireAccount(c *server.APICallContext, cfg config.RecipeConfig) (*models.Account, bool) {
+	acc, err := currentAccount(c, cfg)
 	if err != nil || acc == nil {
 		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
 		return nil, false
