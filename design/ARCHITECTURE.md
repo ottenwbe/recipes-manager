@@ -148,6 +148,11 @@ The service is organized into three layers:
 | Authentication | `/api/v1/auth/*` | Keycloak OAuth integration (unauthenticated access allowed) |
 | Infrastructure | `/version`, `/health`, `/swagger` | Service metadata and documentation |
 
+**Recipes list vs. detail shapes (decision, do not "fix"):** `GET /api/v1/recipes` (search/list)
+returns only recipe IDs (`RecipeList`) to keep list payloads small, while `GET /api/v1/recipes/me`,
+`GET /api/v1/recipes/{id}` and `GET /api/v1/recipes-random` return full recipe objects.
+This asymmetry is intentional — list endpoints stay light, detail endpoints carry the full model.
+
 ### Access Control
 
 - All recipe endpoints require authentication

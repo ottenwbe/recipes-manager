@@ -3,6 +3,8 @@
 package recipes
 
 import (
+	"context"
+
 	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/server"
@@ -29,39 +31,41 @@ func newService(store RecipeStore, accounts account.AccountRepository) *service 
 // scoping convention: no postfix = accessible scope, ByOwner = owned-only.
 
 // Num returns the number of recipes accessible to the account.
-func (s *service) Num(owner models.AccID) int64 { return s.store.Num(owner) }
+func (s *service) Num(ctx context.Context, owner models.AccID) int64 { return s.store.Num(ctx, owner) }
 
 // Get returns the recipe if it is accessible to the account, else an invalid recipe.
-func (s *service) Get(id models.RecipeID, owner models.AccID) *models.Recipe {
-	return s.store.Get(id, owner)
+func (s *service) Get(ctx context.Context, id models.RecipeID, owner models.AccID) *models.Recipe {
+	return s.store.Get(ctx, id, owner)
 }
 
 // IDs returns the IDs of the recipes accessible to the account matching the filter.
-func (s *service) IDs(filter *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
-	return s.store.IDs(filter, owner)
+func (s *service) IDs(ctx context.Context, filter *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
+	return s.store.IDs(ctx, filter, owner)
 }
 
 // Random returns a random recipe accessible to the account.
-func (s *service) Random(owner models.AccID) *models.Recipe { return s.store.Random(owner) }
+func (s *service) Random(ctx context.Context, owner models.AccID) *models.Recipe {
+	return s.store.Random(ctx, owner)
+}
 
 // Picture returns the named picture of an accessible recipe, else an invalid picture.
-func (s *service) Picture(id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
-	return s.store.Picture(id, name, owner)
+func (s *service) Picture(ctx context.Context, id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
+	return s.store.Picture(ctx, id, name, owner)
 }
 
 // Pictures returns all pictures of an accessible recipe.
-func (s *service) Pictures(id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
-	return s.store.Pictures(id, owner)
+func (s *service) Pictures(ctx context.Context, id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
+	return s.store.Pictures(ctx, id, owner)
 }
 
 // ListByOwner returns all recipes owned by the account.
-func (s *service) ListByOwner(owner models.AccID) []*models.Recipe {
-	return s.store.ListByOwner(owner)
+func (s *service) ListByOwner(ctx context.Context, owner models.AccID) []*models.Recipe {
+	return s.store.ListByOwner(ctx, owner)
 }
 
 // RemoveByOwner deletes the recipe if owned by the account; ErrNotFoundOrNotOwned otherwise.
-func (s *service) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
-	return s.store.RemoveByOwner(id, owner)
+func (s *service) RemoveByOwner(ctx context.Context, id models.RecipeID, owner models.AccID) error {
+	return s.store.RemoveByOwner(ctx, id, owner)
 }
 
 // validateRecipe validates a client-provided recipe payload via the model's
@@ -91,7 +95,7 @@ func (e *validationError) Error() string {
 // assigns the ID; the owner is always the authenticated account — in dev mode
 // the nil-UUID placeholder), defaults visibility to public and persists the
 // recipe. Returns a *validationError for a 400, or the store error otherwise.
-func (s *service) Create(acc *models.Account, recipe *models.Recipe) error {
+func (s *service) Create(ctx context.Context, acc *models.Account, recipe *models.Recipe) error {
 	if recipe.Visibility == "" { // empty means public (legacy clients)
 		recipe.Visibility = models.VisibilityPublic
 	}
@@ -101,7 +105,7 @@ func (s *service) Create(acc *models.Account, recipe *models.Recipe) error {
 	recipe.ID = models.NewRecipeID() // backend assigns the ID, ignoring any client-provided one
 	recipe.Owner = acc.ID
 	recipe.OwnerName = acc.Name
-	return s.store.Insert(recipe)
+	return s.store.Insert(ctx, recipe)
 }
 
 // Update validates the payload and atomically replaces the recipe with the
@@ -109,8 +113,8 @@ func (s *service) Create(acc *models.Account, recipe *models.Recipe) error {
 // be changed via update. Returns ErrNotFoundOrNotOwned when the recipe is
 // missing or foreign (uniform 404, anti-enumeration), a *validationError for
 // a 400, or the store error otherwise.
-func (s *service) Update(acc *models.Account, id models.RecipeID, recipe *models.Recipe) error {
-	existing := s.store.GetByOwner(id, acc.ID)
+func (s *service) Update(ctx context.Context, acc *models.Account, id models.RecipeID, recipe *models.Recipe) error {
+	existing := s.store.GetByOwner(ctx, id, acc.ID)
 	if existing.ID == models.InvalidRecipeID() {
 		return ErrNotFoundOrNotOwned
 	}
@@ -122,7 +126,7 @@ func (s *service) Update(acc *models.Account, id models.RecipeID, recipe *models
 	}
 	recipe.ID = id
 	recipe.Owner = existing.Owner
-	return s.store.UpdateByOwner(id, acc.ID, recipe)
+	return s.store.UpdateByOwner(ctx, id, acc.ID, recipe)
 }
 
 // scaleToServings scales the recipe to the requested servings; a non-positive

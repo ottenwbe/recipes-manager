@@ -3,6 +3,7 @@
 package recipes
 
 import (
+	"context"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/ottenwbe/recipes-manager/internal/config"
@@ -19,7 +20,7 @@ var _ db.DB = (*fakeDB)(nil)
 
 var _ = Describe("NewRecipeStore", func() {
 	It("rejects a database client that is not a mongo client", func() {
-		store, err := NewRecipeStore(&fakeDB{})
+		store, err := NewRecipeStore(context.Background(), &fakeDB{})
 
 		Expect(err).To(MatchError("provided database is not a mongo client"))
 		Expect(store).To(BeNil())
@@ -31,7 +32,7 @@ var _ = Describe("NewRecipeStore", func() {
 		Expect(err).ToNot(HaveOccurred())
 		defer func() { _ = coreDB.Close() }()
 
-		store, err := NewRecipeStore(coreDB)
+		store, err := NewRecipeStore(context.Background(), coreDB)
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(store).To(BeAssignableToTypeOf(&MongoRecipeStore{}))

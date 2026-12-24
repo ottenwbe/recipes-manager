@@ -3,6 +3,7 @@
 package sources
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -22,8 +23,8 @@ var ErrRateLimited = errors.New("sync rate limit exceeded")
 // SyncAccountSource is the sync operation used by the account source API
 // (kept as an interface so it can be mocked in tests).
 type SyncAccountSource interface {
-	SyncAccountSource(accountID models.AccID, sourceID string) error
-	SyncWithCount(accountID models.AccID, sourceID string) (int, error)
+	SyncAccountSource(ctx context.Context, accountID models.AccID, sourceID string) error
+	SyncWithCount(ctx context.Context, accountID models.AccID, sourceID string) (int, error)
 	// CheckRateLimit reports whether a sync for the account-source pair is
 	// currently allowed by the rate limiter; it records nothing.
 	CheckRateLimit(accountID models.AccID, sourceID string) error
@@ -162,8 +163,8 @@ func NewSyncService(
 }
 
 // SyncAccountSource syncs recipes from an account's source (see SyncWithCount)
-func (s *SyncService) SyncAccountSource(accountID models.AccID, sourceID string) error {
-	_, err := s.SyncWithCount(accountID, sourceID)
+func (s *SyncService) SyncAccountSource(ctx context.Context, accountID models.AccID, sourceID string) error {
+	_, err := s.SyncWithCount(ctx, accountID, sourceID)
 	return err
 }
 
@@ -181,7 +182,7 @@ func (s *SyncService) CheckRateLimit(accountID models.AccID, sourceID string) er
 
 // SyncWithCount syncs recipes from an account's source and returns the number
 // of recipes that were inserted or updated locally
-func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (int, error) {
+func (s *SyncService) SyncWithCount(ctx context.Context, accountID models.AccID, sourceID string) (int, error) {
 	// Generate a unique key for this account-source pair
 	key := uuid.UUID(accountID).String() + "-" + sourceID
 
@@ -223,7 +224,7 @@ func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (in
 	}
 
 	// Perform the sync
-	count, err := s.syncFromSource(accountID, sourceID, accountSource)
+	count, err := s.syncFromSource(ctx, accountID, sourceID, accountSource)
 	if err != nil {
 		s.syncRateLimiter.recordFailure(key)
 		// Update status to error
@@ -240,7 +241,7 @@ func (s *SyncService) SyncWithCount(accountID models.AccID, sourceID string) (in
 // of recipes inserted/updated. Imported recipes are always owned by the
 // importing account; a recipe whose ID is already owned by another account is
 // skipped (never overwritten).
-func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, accountSource *models.AccountSource) (int, error) {
+func (s *SyncService) syncFromSource(ctx context.Context, accountID models.AccID, sourceID string, accountSource *models.AccountSource) (int, error) {
 	// Convert sourceID string to SourceID
 	sourceIDVal, err := SourceIDFromString(sourceID)
 	if err != nil {
@@ -287,8 +288,8 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 		}
 
 		// Try to insert; on duplicate ID only update if we own the recipe
-		if err := s.recipeService.Insert(recipe); err != nil {
-			if updateErr := s.recipeService.UpdateByOwner(recipe.ID, accountID, recipe); updateErr != nil {
+		if err := s.recipeService.Insert(ctx, recipe); err != nil {
+			if updateErr := s.recipeService.UpdateByOwner(ctx, recipe.ID, accountID, recipe); updateErr != nil {
 				if errors.Is(updateErr, recipes.ErrNotFoundOrNotOwned) {
 					log.WithField("recipeID", recipe.ID).Warn("Skipping recipe owned by another account")
 					continue
@@ -305,7 +306,7 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 				log.WithError(err).WithField("pictureName", pic.Name).Warn("Skipping invalid picture from source")
 				continue
 			}
-			if err := s.recipeService.AddPicture(pic, accountID); err != nil {
+			if err := s.recipeService.AddPicture(ctx, pic, accountID); err != nil {
 				log.WithError(err).Error("Could not synchronize a picture to the db")
 			}
 		}

@@ -3,6 +3,7 @@
 package recipes
 
 import (
+	"context"
 	"errors"
 
 	"github.com/ottenwbe/recipes-manager/internal/db"
@@ -26,47 +27,47 @@ var ErrNotFoundOrNotOwned = errors.New("recipe not found or not owned by the acc
 type Recipes interface {
 	// List returns all recipes accessible to the account: its own private
 	// recipes plus all public recipes
-	List(owner models.AccID) []*models.Recipe
+	List(ctx context.Context, owner models.AccID) []*models.Recipe
 	// Get returns the recipe with the given ID if it is accessible to the
 	// account (owned or public); an invalid recipe otherwise
-	Get(id models.RecipeID, owner models.AccID) *models.Recipe
+	Get(ctx context.Context, id models.RecipeID, owner models.AccID) *models.Recipe
 	// IDs returns the IDs of all recipes accessible to the account that
 	// match the filter query
-	IDs(filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList
+	IDs(ctx context.Context, filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList
 	// Random returns a random recipe accessible to the account, or an
 	// invalid recipe if there are none
-	Random(owner models.AccID) *models.Recipe
+	Random(ctx context.Context, owner models.AccID) *models.Recipe
 	// Num returns the number of recipes accessible to the account
-	Num(owner models.AccID) int64
+	Num(ctx context.Context, owner models.AccID) int64
 	// Picture returns the picture with the given name of the recipe if the
 	// recipe is accessible to the account, an invalid picture otherwise
-	Picture(id models.RecipeID, name string, owner models.AccID) *models.RecipePicture
+	Picture(ctx context.Context, id models.RecipeID, name string, owner models.AccID) *models.RecipePicture
 	// Pictures returns all pictures of the recipe if the recipe is
 	// accessible to the account, an empty map otherwise
-	Pictures(id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture
+	Pictures(ctx context.Context, id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture
 
 	// ListByOwner returns all recipes owned by the given account
-	ListByOwner(owner models.AccID) []*models.Recipe
+	ListByOwner(ctx context.Context, owner models.AccID) []*models.Recipe
 	// GetByOwner returns the recipe with the given ID if it is owned by the
 	// account; an invalid recipe otherwise
-	GetByOwner(id models.RecipeID, owner models.AccID) *models.Recipe
+	GetByOwner(ctx context.Context, id models.RecipeID, owner models.AccID) *models.Recipe
 	// NumByOwner returns the number of recipes owned by the given account
-	NumByOwner(owner models.AccID) int64
+	NumByOwner(ctx context.Context, owner models.AccID) int64
 
 	// Insert stores a new recipe; ownership is taken from recipe.Owner
-	Insert(recipe *models.Recipe) error
+	Insert(ctx context.Context, recipe *models.Recipe) error
 	// UpdateByOwner replaces the recipe with the given ID only if it is owned
 	// by the account; returns ErrNotFoundOrNotOwned otherwise
-	UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error
+	UpdateByOwner(ctx context.Context, id models.RecipeID, owner models.AccID, recipe *models.Recipe) error
 	// AddPicture stores a picture for its recipe only if that recipe is owned
 	// by the account; returns ErrNotFoundOrNotOwned otherwise
-	AddPicture(pic *models.RecipePicture, owner models.AccID) error
+	AddPicture(ctx context.Context, pic *models.RecipePicture, owner models.AccID) error
 	// RemoveByOwner deletes the recipe with the given ID only if it is owned
 	// by the account; returns ErrNotFoundOrNotOwned otherwise
-	RemoveByOwner(id models.RecipeID, owner models.AccID) error
+	RemoveByOwner(ctx context.Context, id models.RecipeID, owner models.AccID) error
 	// RemoveAllByOwner deletes all recipes owned by the given account.
 	// This is used for cascading deletion when an account is deleted.
-	RemoveAllByOwner(owner models.AccID) error
+	RemoveAllByOwner(ctx context.Context, owner models.AccID) error
 }
 
 // RecipeStore is the interface that all DB implementations have to expose
@@ -74,7 +75,7 @@ type RecipeStore interface {
 	db.DB
 	Recipes
 	// Clear drops all persisted recipe data (test/development helper)
-	Clear()
+	Clear(ctx context.Context)
 }
 
 // Compile-time interface compliance: MongoRecipeStore is the only implementation.

@@ -3,6 +3,7 @@
 package recipes
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -99,19 +100,19 @@ func newFakeStore(existing ...*models.Recipe) *fakeStore {
 	return f
 }
 
-func (f *fakeStore) GetByOwner(id models.RecipeID, owner models.AccID) *models.Recipe {
+func (f *fakeStore) GetByOwner(ctx context.Context, id models.RecipeID, owner models.AccID) *models.Recipe {
 	if r, ok := f.byOwner[id]; ok && r.Owner == owner {
 		return r
 	}
 	return models.NewInvalidRecipe()
 }
 
-func (f *fakeStore) Insert(recipe *models.Recipe) error {
+func (f *fakeStore) Insert(ctx context.Context, recipe *models.Recipe) error {
 	f.inserted = recipe
 	return f.insertErr
 }
 
-func (f *fakeStore) UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
+func (f *fakeStore) UpdateByOwner(ctx context.Context, id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
 	if r, ok := f.byOwner[id]; !ok || r.Owner != owner {
 		return ErrNotFoundOrNotOwned
 	}
@@ -204,7 +205,7 @@ var _ = Describe("Validation Service", func() {
 			recipe := validRecipe()
 			recipe.ID = models.NewRecipeID() // client-provided ID must be overridden
 
-			Expect(svc.Create(acc, recipe)).To(Succeed())
+			Expect(svc.Create(context.Background(), acc, recipe)).To(Succeed())
 
 			Expect(store.inserted).To(Equal(recipe))
 			Expect(recipe.ID).ToNot(Equal(models.InvalidRecipeID()))
@@ -219,7 +220,7 @@ var _ = Describe("Validation Service", func() {
 			recipe := validRecipe()
 			recipe.Servings = 0
 
-			err := svc.Create(acc, recipe)
+			err := svc.Create(context.Background(), acc, recipe)
 
 			var ve *validationError
 			Expect(errors.As(err, &ve)).To(BeTrue())
@@ -232,7 +233,7 @@ var _ = Describe("Validation Service", func() {
 			store.insertErr = errors.New("db down")
 			svc := newService(store, nil)
 
-			Expect(svc.Create(acc, validRecipe())).To(MatchError("db down"))
+			Expect(svc.Create(context.Background(), acc, validRecipe())).To(MatchError("db down"))
 		})
 	})
 
@@ -246,7 +247,7 @@ var _ = Describe("Validation Service", func() {
 			recipe := validRecipe()
 			recipe.Owner = models.AccID(uuid.New()) // must be overridden with the existing owner
 
-			Expect(svc.Update(acc, existing.ID, recipe)).To(Succeed())
+			Expect(svc.Update(context.Background(), acc, existing.ID, recipe)).To(Succeed())
 
 			Expect(store.updated).To(Equal(recipe))
 			Expect(recipe.ID).To(Equal(existing.ID))
@@ -257,7 +258,7 @@ var _ = Describe("Validation Service", func() {
 			store := newFakeStore()
 			svc := newService(store, nil)
 
-			err := svc.Update(acc, models.NewRecipeID(), validRecipe())
+			err := svc.Update(context.Background(), acc, models.NewRecipeID(), validRecipe())
 
 			Expect(errors.Is(err, ErrNotFoundOrNotOwned)).To(BeTrue())
 			Expect(store.updated).To(BeNil())
@@ -270,7 +271,7 @@ var _ = Describe("Validation Service", func() {
 			recipe := validRecipe()
 			recipe.Visibility = "bogus"
 
-			err := svc.Update(acc, existing.ID, recipe)
+			err := svc.Update(context.Background(), acc, existing.ID, recipe)
 
 			var ve *validationError
 			Expect(errors.As(err, &ve)).To(BeTrue())

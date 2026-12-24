@@ -99,7 +99,7 @@ func (rAPI *API) getNumberOfRecipes(c *server.APICallContext) {
 	if !ok {
 		return
 	}
-	num := rAPI.service.Num(acc.ID)
+	num := rAPI.service.Num(c.Request.Context(), acc.ID)
 	log.Debugf("Number of Recipes %v", num)
 	c.JSON(http.StatusOK, num)
 }
@@ -133,7 +133,7 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 	// accessible to the account (public or owned). A missing recipe, a
 	// foreign private recipe and a missing picture all yield the same 404,
 	// which prevents resource enumeration.
-	picture := rAPI.service.Picture(recipeID, name, acc.ID)
+	picture := rAPI.service.Picture(c.Request.Context(), recipeID, name, acc.ID)
 	if picture.ID == models.InvalidRecipeID() {
 		log.WithFields(log.Fields{
 			"recipe_id":    recipeID,
@@ -171,7 +171,7 @@ func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 	}
 
 	// Scoped query: only recipes accessible to the account are considered
-	recipe := rAPI.service.Random(acc.ID)
+	recipe := rAPI.service.Random(c.Request.Context(), acc.ID)
 
 	if recipe.ID == models.InvalidRecipeID() {
 		c.JSON(http.StatusNotFound, server.H{"error": "no accessible recipes found"})
@@ -206,12 +206,12 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 
 	// Scoped Get: a missing recipe and a foreign private recipe both yield
 	// the same 404 (anti-enumeration)
-	if recipe := rAPI.service.Get(recipeID, acc.ID); recipe.ID == models.InvalidRecipeID() {
+	if recipe := rAPI.service.Get(c.Request.Context(), recipeID, acc.ID); recipe.ID == models.InvalidRecipeID() {
 		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
 		return
 	}
 
-	pictures := rAPI.service.Pictures(recipeID, acc.ID)
+	pictures := rAPI.service.Pictures(c.Request.Context(), recipeID, acc.ID)
 	c.JSON(http.StatusOK, pictures)
 }
 
@@ -251,7 +251,7 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 	// (public + the account's own private recipes) are returned, combined
 	// with the search filter. Filtering by another owner simply yields that
 	// owner's public recipes — private recipes of other accounts never leak.
-	c.JSON(http.StatusOK, rAPI.service.IDs(searchFilter, acc.ID))
+	c.JSON(http.StatusOK, rAPI.service.IDs(c.Request.Context(), searchFilter, acc.ID))
 }
 
 // getMyRecipes example
@@ -268,7 +268,7 @@ func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 		return
 	}
 
-	recipes := rAPI.service.ListByOwner(acc.ID)
+	recipes := rAPI.service.ListByOwner(c.Request.Context(), acc.ID)
 	// Populate owner names
 	rAPI.service.populateOwnerNames(recipes)
 	c.JSON(http.StatusOK, recipes)
@@ -306,7 +306,7 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 
 	// Scoped Get: a missing recipe and a foreign private recipe both yield
 	// the same 404 (anti-enumeration)
-	recipe := rAPI.service.Get(recipeID, acc.ID)
+	recipe := rAPI.service.Get(c.Request.Context(), recipeID, acc.ID)
 
 	if recipe.ID == models.InvalidRecipeID() {
 		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeIDS})
@@ -349,7 +349,7 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 		return
 	}
 
-	if err := rAPI.service.Update(acc, recipeID, &recipe); err != nil {
+	if err := rAPI.service.Update(c.Request.Context(), acc, recipeID, &recipe); err != nil {
 		writeServiceError(c, err, "could not update recipe")
 		return
 	}
@@ -378,7 +378,7 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 		return
 	}
 
-	if err := rAPI.service.Create(acc, &recipe); err != nil {
+	if err := rAPI.service.Create(c.Request.Context(), acc, &recipe); err != nil {
 		writeServiceError(c, err, "could not persist recipe")
 		return
 	}
@@ -406,7 +406,7 @@ func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 	// RemoveByOwner deletes atomically and only if the recipe is owned by
 	// the account; a foreign or missing recipe yields the same uniform 404
 	// (anti-enumeration)
-	if err := rAPI.service.RemoveByOwner(recipeID, acc.ID); err != nil {
+	if err := rAPI.service.RemoveByOwner(c.Request.Context(), recipeID, acc.ID); err != nil {
 		writeServiceError(c, err, "could not delete recipe")
 		return
 	}

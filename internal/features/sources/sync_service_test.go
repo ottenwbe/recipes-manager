@@ -3,6 +3,7 @@
 package sources
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -77,7 +78,9 @@ func newFakeRecipeDB() *fakeRecipeStore {
 
 func (f *fakeRecipeStore) Close() error { return nil }
 func (f *fakeRecipeStore) Ping() error  { return nil }
-func (f *fakeRecipeStore) Clear()       { f.recipes = make(map[models.RecipeID]*models.Recipe) }
+func (f *fakeRecipeStore) Clear(ctx context.Context) {
+	f.recipes = make(map[models.RecipeID]*models.Recipe)
+}
 
 // accessible returns true if the recipe is visible to the given account
 // (public or owned); mirrors the Mongo visibility semantics
@@ -85,7 +88,7 @@ func (f *fakeRecipeStore) accessible(r *models.Recipe, owner models.AccID) bool 
 	return r.Visibility != models.VisibilityPrivate || r.Owner == owner
 }
 
-func (f *fakeRecipeStore) List(owner models.AccID) []*models.Recipe {
+func (f *fakeRecipeStore) List(ctx context.Context, owner models.AccID) []*models.Recipe {
 	var out []*models.Recipe
 	for _, r := range f.recipes {
 		if f.accessible(r, owner) {
@@ -94,7 +97,7 @@ func (f *fakeRecipeStore) List(owner models.AccID) []*models.Recipe {
 	}
 	return out
 }
-func (f *fakeRecipeStore) ListByOwner(owner models.AccID) []*models.Recipe {
+func (f *fakeRecipeStore) ListByOwner(ctx context.Context, owner models.AccID) []*models.Recipe {
 	var out []*models.Recipe
 	for _, r := range f.recipes {
 		if r.Owner == owner {
@@ -103,7 +106,7 @@ func (f *fakeRecipeStore) ListByOwner(owner models.AccID) []*models.Recipe {
 	}
 	return out
 }
-func (f *fakeRecipeStore) IDs(filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
+func (f *fakeRecipeStore) IDs(ctx context.Context, filterQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
 	result := make([]string, 0)
 	for _, r := range f.recipes {
 		if f.accessible(r, owner) {
@@ -112,7 +115,7 @@ func (f *fakeRecipeStore) IDs(filterQuery *models.RecipeSearchFilter, owner mode
 	}
 	return models.RecipeList{Recipes: result}
 }
-func (f *fakeRecipeStore) Random(owner models.AccID) *models.Recipe {
+func (f *fakeRecipeStore) Random(ctx context.Context, owner models.AccID) *models.Recipe {
 	for _, r := range f.recipes {
 		if f.accessible(r, owner) {
 			return r
@@ -120,7 +123,7 @@ func (f *fakeRecipeStore) Random(owner models.AccID) *models.Recipe {
 	}
 	return models.NewInvalidRecipe()
 }
-func (f *fakeRecipeStore) Num(owner models.AccID) int64 {
+func (f *fakeRecipeStore) Num(ctx context.Context, owner models.AccID) int64 {
 	var num int64
 	for _, r := range f.recipes {
 		if f.accessible(r, owner) {
@@ -129,7 +132,7 @@ func (f *fakeRecipeStore) Num(owner models.AccID) int64 {
 	}
 	return num
 }
-func (f *fakeRecipeStore) NumByOwner(owner models.AccID) int64 {
+func (f *fakeRecipeStore) NumByOwner(ctx context.Context, owner models.AccID) int64 {
 	var num int64
 	for _, r := range f.recipes {
 		if r.Owner == owner {
@@ -138,25 +141,25 @@ func (f *fakeRecipeStore) NumByOwner(owner models.AccID) int64 {
 	}
 	return num
 }
-func (f *fakeRecipeStore) Get(id models.RecipeID, owner models.AccID) *models.Recipe {
+func (f *fakeRecipeStore) Get(ctx context.Context, id models.RecipeID, owner models.AccID) *models.Recipe {
 	if r, ok := f.recipes[id]; ok && f.accessible(r, owner) {
 		return r
 	}
 	return models.NewInvalidRecipe()
 }
-func (f *fakeRecipeStore) GetByOwner(id models.RecipeID, owner models.AccID) *models.Recipe {
+func (f *fakeRecipeStore) GetByOwner(ctx context.Context, id models.RecipeID, owner models.AccID) *models.Recipe {
 	if r, ok := f.recipes[id]; ok && r.Owner == owner {
 		return r
 	}
 	return models.NewInvalidRecipe()
 }
-func (f *fakeRecipeStore) Picture(id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
+func (f *fakeRecipeStore) Picture(ctx context.Context, id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
 	return models.NewInvalidRecipePicture()
 }
-func (f *fakeRecipeStore) Pictures(id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
+func (f *fakeRecipeStore) Pictures(ctx context.Context, id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
 	return make(map[string]*models.RecipePicture)
 }
-func (f *fakeRecipeStore) Insert(recipe *models.Recipe) error {
+func (f *fakeRecipeStore) Insert(ctx context.Context, recipe *models.Recipe) error {
 	if _, exists := f.recipes[recipe.ID]; exists {
 		return errors.New("duplicate id")
 	}
@@ -164,7 +167,7 @@ func (f *fakeRecipeStore) Insert(recipe *models.Recipe) error {
 	f.recipes[recipe.ID] = &cp
 	return nil
 }
-func (f *fakeRecipeStore) UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
+func (f *fakeRecipeStore) UpdateByOwner(ctx context.Context, id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
 	existing, exists := f.recipes[id]
 	if !exists || existing.Owner != owner {
 		return recipes.ErrNotFoundOrNotOwned
@@ -173,20 +176,20 @@ func (f *fakeRecipeStore) UpdateByOwner(id models.RecipeID, owner models.AccID, 
 	f.recipes[id] = &cp
 	return nil
 }
-func (f *fakeRecipeStore) AddPicture(pic *models.RecipePicture, owner models.AccID) error {
+func (f *fakeRecipeStore) AddPicture(ctx context.Context, pic *models.RecipePicture, owner models.AccID) error {
 	if r, exists := f.recipes[pic.ID]; !exists || r.Owner != owner {
 		return recipes.ErrNotFoundOrNotOwned
 	}
 	f.pictures = append(f.pictures, pic)
 	return nil
 }
-func (f *fakeRecipeStore) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
+func (f *fakeRecipeStore) RemoveByOwner(ctx context.Context, id models.RecipeID, owner models.AccID) error {
 	if r, ok := f.recipes[id]; ok && r.Owner == owner {
 		delete(f.recipes, id)
 	}
 	return nil
 }
-func (f *fakeRecipeStore) RemoveAllByOwner(owner models.AccID) error {
+func (f *fakeRecipeStore) RemoveAllByOwner(ctx context.Context, owner models.AccID) error {
 	// Filter out recipes owned by the specified owner
 	for id, r := range f.recipes {
 		if r.Owner == owner {
@@ -237,11 +240,11 @@ var _ = Describe("SyncService", func() {
 			{ID: models.NewRecipeID(), Name: "r2", Servings: 1},
 		}}
 
-		count, err := service.SyncWithCount(accID, srcID)
+		count, err := service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(count).To(Equal(2))
 
-		for _, r := range db.ListByOwner(accID) {
+		for _, r := range db.ListByOwner(context.Background(), accID) {
 			Expect(r.Owner).To(Equal(accID))
 		}
 
@@ -266,11 +269,11 @@ var _ = Describe("SyncService", func() {
 			},
 		}
 
-		count, err := service.SyncWithCount(accID, srcID)
+		count, err := service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(count).To(Equal(1))
 
-		owned := db.ListByOwner(accID)
+		owned := db.ListByOwner(context.Background(), accID)
 		Expect(owned).To(HaveLen(1))
 		Expect(owned[0].Name).To(Equal("ok"))
 		Expect(db.pictures).To(HaveLen(1))
@@ -282,19 +285,19 @@ var _ = Describe("SyncService", func() {
 		as.Enabled = false
 		Expect(repo.UpdateAccountSource(as)).To(Succeed())
 
-		_, err := service.SyncWithCount(accID, srcID)
+		_, err := service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("disabled"))
 	})
 
 	It("fails for an unknown source", func() {
-		_, err := service.SyncWithCount(accID, uuid.New().String())
+		_, err := service.SyncWithCount(context.Background(), accID, uuid.New().String())
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("not found"))
 	})
 
 	It("fails when the account has no connected client", func() {
-		_, err := service.SyncWithCount(accID, srcID)
+		_, err := service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("not connected"))
 
@@ -310,7 +313,7 @@ var _ = Describe("SyncService", func() {
 			{ID: foreignID, Name: "attempted overwrite"},
 		}}
 
-		count, err := service.SyncWithCount(accID, srcID)
+		count, err := service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(count).To(Equal(0))
 		Expect(db.recipes[foreignID].Name).To(Equal("foreign"))
@@ -325,7 +328,7 @@ var _ = Describe("SyncService", func() {
 		service.activeSyncs[uuid.UUID(accID).String()+"-"+srcID] = true
 		service.activeSyncsMu.Unlock()
 
-		_, err := service.SyncWithCount(accID, srcID)
+		_, err := service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("already in progress"))
 	})
@@ -333,10 +336,10 @@ var _ = Describe("SyncService", func() {
 	It("rate limits repeated manual syncs", func() {
 		client.recipesForAccount[accID] = &fakeRecipes{list: []*models.Recipe{{ID: models.NewRecipeID(), Name: "r", Servings: 1}}}
 
-		_, err := service.SyncWithCount(accID, srcID)
+		_, err := service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).ToNot(HaveOccurred())
 
-		_, err = service.SyncWithCount(accID, srcID)
+		_, err = service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("rate limit"))
 		Expect(err.Error()).To(ContainSubstring("please wait"))
@@ -351,7 +354,7 @@ var _ = Describe("SyncService", func() {
 		// no recipes for the account -> the sync fails
 		delete(client.recipesForAccount, accID)
 
-		_, err := service.SyncWithCount(accID, srcID)
+		_, err := service.SyncWithCount(context.Background(), accID, srcID)
 		Expect(err).To(HaveOccurred())
 
 		key := uuid.UUID(accID).String() + "-" + srcID

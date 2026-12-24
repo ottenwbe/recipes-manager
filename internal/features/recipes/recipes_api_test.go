@@ -4,6 +4,7 @@ package recipes
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -44,7 +45,7 @@ var _ = BeforeSuite(func() {
 	addr := config.Config.GetString(db.RecipeDBHostCfg)
 	database, err = db.NewDatabaseClient(addr)
 	Expect(err).ToNot(HaveOccurred())
-	recipes, err = NewRecipeStore(database)
+	recipes, err = NewRecipeStore(context.Background(), database)
 	Expect(err).ToNot(HaveOccurred())
 	err = AddRecipesAPIToHandler(handler, recipes, nil, config.Config)
 	Expect(err).ToNot(HaveOccurred())
@@ -108,7 +109,7 @@ var _ = Describe("recipesAPI", func() {
 			createRandomRecipes(5, recipes)
 			expectedID := createAndPersistDefaultRecipe(recipes)
 			defer func() { // delete recently created recipe
-				recipes.RemoveByOwner(expectedID, nilOwner)
+				recipes.RemoveByOwner(context.Background(), expectedID, nilOwner)
 			}()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?name=retrieve")
@@ -127,7 +128,7 @@ var _ = Describe("recipesAPI", func() {
 			createRandomRecipes(5, recipes)
 			expectedID := createAndPersistDefaultRecipe(recipes)
 			defer func() { // delete recently created recipe
-				recipes.RemoveByOwner(expectedID, nilOwner)
+				recipes.RemoveByOwner(context.Background(), expectedID, nilOwner)
 			}()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=details")
@@ -146,11 +147,11 @@ var _ = Describe("recipesAPI", func() {
 			createRandomRecipes(5, recipes) //add noise
 			expectedID1 := createAndPersistNewRecipe("search", "none", models.Ingredients{Name: "hi"}, recipes)
 			defer func() { // delete recently created recipe
-				recipes.RemoveByOwner(expectedID1, nilOwner)
+				recipes.RemoveByOwner(context.Background(), expectedID1, nilOwner)
 			}()
 			expectedID2 := createAndPersistNewRecipe("none", "find", models.Ingredients{Name: "hi"}, recipes)
 			defer func() { // delete recently created recipe
-				recipes.RemoveByOwner(expectedID2, nilOwner)
+				recipes.RemoveByOwner(context.Background(), expectedID2, nilOwner)
 			}()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=find&name=search")
@@ -170,7 +171,7 @@ var _ = Describe("recipesAPI", func() {
 			createRandomRecipes(5, recipes) //add noise
 			expectedID := createAndPersistNewRecipe("search", "test", models.Ingredients{Name: "hi"}, recipes)
 			defer func() { // delete recently created recipe
-				recipes.RemoveByOwner(expectedID, nilOwner)
+				recipes.RemoveByOwner(context.Background(), expectedID, nilOwner)
 			}()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes?description=find")
@@ -236,8 +237,8 @@ var _ = Describe("recipesAPI", func() {
 
 		It("returns a single picture by name", func() {
 			id := createAndPersistDefaultRecipe(recipes)
-			defer func() { recipes.RemoveByOwner(id, nilOwner) }()
-			Expect(recipes.AddPicture(&models.RecipePicture{ID: id, Name: "pic1", Picture: "base64"}, nilOwner)).To(Succeed())
+			defer func() { recipes.RemoveByOwner(context.Background(), id, nilOwner) }()
+			Expect(recipes.AddPicture(context.Background(), &models.RecipePicture{ID: id, Name: "pic1", Picture: "base64"}, nilOwner)).To(Succeed())
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + id.String() + "/pictures/pic1")
 			Expect(err).ToNot(HaveOccurred())
@@ -250,7 +251,7 @@ var _ = Describe("recipesAPI", func() {
 
 		It("returns 404 for a missing picture of an existing recipe", func() {
 			id := createAndPersistDefaultRecipe(recipes)
-			defer func() { recipes.RemoveByOwner(id, nilOwner) }()
+			defer func() { recipes.RemoveByOwner(context.Background(), id, nilOwner) }()
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + id.String() + "/pictures/nope")
 			Expect(err).ToNot(HaveOccurred())
@@ -260,16 +261,16 @@ var _ = Describe("recipesAPI", func() {
 		It("returns all pictures of a persisted recipe", func() {
 			id := createAndPersistDefaultRecipe(recipes)
 			defer func() { // delete recently created recipe
-				recipes.RemoveByOwner(id, nilOwner)
+				recipes.RemoveByOwner(context.Background(), id, nilOwner)
 			}()
 
-			err := recipes.AddPicture(&models.RecipePicture{
+			err := recipes.AddPicture(context.Background(), &models.RecipePicture{
 				ID:      id,
 				Name:    "testRecipePic1",
 				Picture: "thisisabas64picture",
 			}, nilOwner)
 			Expect(err).ToNot(HaveOccurred())
-			err = recipes.AddPicture(&models.RecipePicture{
+			err = recipes.AddPicture(context.Background(), &models.RecipePicture{
 				ID:      id,
 				Name:    "testRecipePic2",
 				Picture: "thisisabas64picture2",
@@ -291,7 +292,7 @@ var _ = Describe("recipesAPI", func() {
 
 	Context("Randomly getting recipes", func() {
 		It("returns a 404 when no recipe exists ", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-random")
 			Expect(err).ToNot(HaveOccurred())
@@ -299,7 +300,7 @@ var _ = Describe("recipesAPI", func() {
 		})
 
 		It("returns a valid random recipe", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 			_, expectedRecipesIDs := createRandomRecipes(10, recipes) //recipes
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-random")
@@ -314,7 +315,7 @@ var _ = Describe("recipesAPI", func() {
 		})
 
 		It("can retrieve a random recipe and scale the recipe", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			_ = createAndPersistDefaultRecipe(recipes)
 
@@ -330,7 +331,7 @@ var _ = Describe("recipesAPI", func() {
 		})
 
 		It("returns 400 when servings is out of int8 range", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 			_ = createAndPersistDefaultRecipe(recipes)
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-random?servings=999")
@@ -341,7 +342,7 @@ var _ = Describe("recipesAPI", func() {
 
 	Context("Counting Recipes", func() {
 		It("returns 0 when no recipes are persisted", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			_, _ = createRandomRecipes(10, recipes)
 
@@ -356,7 +357,7 @@ var _ = Describe("recipesAPI", func() {
 		})
 
 		It("returns the amount of persisted recipes", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes-count")
 			Expect(err).ToNot(HaveOccurred())
@@ -382,7 +383,7 @@ var _ = Describe("recipesAPI", func() {
 
 	Context("Posting Recipes", func() {
 		It("is not possible with malformed documents", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(nil))
 			Expect(err).ToNot(HaveOccurred())
@@ -391,7 +392,7 @@ var _ = Describe("recipesAPI", func() {
 		})
 
 		It("persists a new recipe", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			const POSTTEST = "PostTest"
 			const POSTDESCRIPTION = "Test \n 123"
@@ -402,7 +403,7 @@ var _ = Describe("recipesAPI", func() {
 			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
 			Expect(err).ToNot(HaveOccurred())
 
-			retrievedRecipe, err := recipes.(*MongoRecipeStore).GetByName(POSTTEST)
+			retrievedRecipe, err := recipes.(*MongoRecipeStore).GetByName(context.Background(), POSTTEST)
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(201))
@@ -411,7 +412,7 @@ var _ = Describe("recipesAPI", func() {
 		})
 
 		It("returns 400 for an empty recipe name", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			recipe := models.Recipe{Servings: 2, Description: "no name"}
 			recipeJSON, _ := json.Marshal(recipe)
@@ -422,7 +423,7 @@ var _ = Describe("recipesAPI", func() {
 		})
 
 		It("returns 400 for an invalid visibility value", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			recipe := models.Recipe{Servings: 2, Name: "vis", Description: "desc", Visibility: "bogus"}
 			recipeJSON, _ := json.Marshal(recipe)
@@ -448,7 +449,7 @@ var _ = Describe("recipesAPI", func() {
 	Context("PUT Recipes", func() {
 
 		It("persists a change to a recipe", func() {
-			recipes.Clear()
+			recipes.Clear(context.Background())
 
 			const POSTTEST = "PostTest"
 			const POSTDESCRIPTION = "Test \n 123"
@@ -466,13 +467,13 @@ var _ = Describe("recipesAPI", func() {
 			// post updated recipe
 			client := &http.Client{}
 			recipeJSON, _ = json.Marshal(recipe)
-			retrievedRecipe, _ := recipes.(*MongoRecipeStore).GetByName(POSTTEST)
+			retrievedRecipe, _ := recipes.(*MongoRecipeStore).GetByName(context.Background(), POSTTEST)
 			request, _ := http.NewRequest(http.MethodPut, apiBaseURL()+"/api/v1/recipes/"+retrievedRecipe.ID.String(), bytes.NewBuffer(recipeJSON))
 			request.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(request)
 			Expect(err).ToNot(HaveOccurred())
 
-			retrievedRecipe, err = recipes.(*MongoRecipeStore).GetByName(POSTTEST)
+			retrievedRecipe, err = recipes.(*MongoRecipeStore).GetByName(context.Background(), POSTTEST)
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(204))
@@ -492,7 +493,7 @@ func createAndPersistNewRecipe(name string, description string, ingredient model
 	expectedRecipe.Servings = 1
 	expectedRecipe.Description = description
 	expectedRecipe.Ingredients = append(expectedRecipe.Ingredients, ingredient)
-	recipes.Insert(expectedRecipe)
+	recipes.Insert(context.Background(), expectedRecipe)
 
 	return id
 }
@@ -515,7 +516,7 @@ func createRandomRecipes(num int, recipes RecipeStore) ([]*models.Recipe, []mode
 	}
 
 	for _, id := range randomRecipes {
-		if err := recipes.Insert(id); err != nil {
+		if err := recipes.Insert(context.Background(), id); err != nil {
 			Fail(err.Error())
 		}
 	}

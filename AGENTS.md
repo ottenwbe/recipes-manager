@@ -150,6 +150,10 @@ There are two recipe interfaces, split by responsibility:
   `recipes.Recipes`; the sync service stamps `recipe.Owner = accountID` before inserting into
   the database.
 
+All `Recipes`/`RecipeStore` methods take `ctx context.Context` as their **first parameter**; handlers pass
+`c.Request.Context()` so cancellation and deadlines reach the database layer (the store additionally wraps
+it in a 10s operation timeout). The sync service and tests pass their own ctx (e.g. `context.Background()`).
+
 All `Recipes` methods follow one scoping convention, so account-facing code can never accidentally
 touch another account's data:
 

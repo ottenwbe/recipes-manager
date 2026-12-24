@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	log "github.com/sirupsen/logrus"
 
@@ -100,7 +101,7 @@ func newDatabase() (db.DB, error) {
 }
 
 func newRecipeDatabase(database db.DB) (recipes.RecipeStore, error) {
-	recipesDB, err := recipes.NewRecipeStore(database)
+	recipesDB, err := recipes.NewRecipeStore(context.Background(), database)
 	if err != nil {
 		return nil, err
 	}
