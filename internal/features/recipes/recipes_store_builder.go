@@ -19,7 +19,7 @@ func NewRecipeStore(database db.DB) (RecipeStore, error) {
 	}
 
 	var err error
-	m := &MongoRecipeDB{mongoClient: mongoClient}
+	m := &MongoRecipeStore{mongoClient: mongoClient}
 	if err := m.ensureIndexes(); err != nil {
 		return nil, fmt.Errorf("could not ensure indexes: %w", err)
 	}

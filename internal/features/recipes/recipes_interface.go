@@ -15,7 +15,7 @@ import (
 var ErrNotFoundOrNotOwned = errors.New("recipe not found or not owned by the account")
 
 // Recipes is the account-scoped recipe persistence used by the API and the
-// sync service. Only the shared database (MongoRecipeDB) implements it; the
+// sync service. Only the shared database (MongoRecipeStore) implements it; the
 // per-account source providers implement sources.SourceRecipes instead, which
 // has a deliberately smaller, owner-free contract.
 //

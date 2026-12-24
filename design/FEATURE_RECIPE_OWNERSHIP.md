@@ -148,7 +148,7 @@ type Recipes interface {
 
 **MongoDB Implementation:** *(note: recipes are queried by the custom `"id"` field, not `_id`)*
 ```go
-func (m *MongoRecipeDB) ListByOwner(owner models.AccID) []*models.Recipe {
+func (m *MongoRecipeStore) ListByOwner(owner models.AccID) []*models.Recipe {
     collection := m.getRecipesCollection()
     recipes := make([]*models.Recipe, 0)
     c, cancel := createContext()
@@ -339,7 +339,7 @@ balancers) and under `/api/v1/`; both are exempt from authentication.
 - [x] Document the clean-install ownership contract; imports must supply an owner
 
 ### Phase 2: Service Layer Changes
-- [x] Add `ListByOwner` method to `Recipes` interface (+ `MongoRecipeDB` and `driveRecipes`)
+- [x] Add `ListByOwner` method to `Recipes` interface (+ `MongoRecipeStore` and `driveRecipes`)
 - [x] Owner filter in `RecipeToBsonM` / `IDs` (AND-combined) and `owner` query param
 - [x] Ownership verification via `Get(id)` + owner comparison in the API layer
 
@@ -518,7 +518,7 @@ if recipe.Owner != currentUser.ID {
 Deviations from the original sketches in this document:
 
 1. Route param for recipe endpoints is `:recipe` (const `RECIPE`), not `{id}`; PUT/DELETE return `204` with no body.
-2. The `RecipeDB` interface keeps its existing shape (`db.DB + Recipes + Clear()`); `ListByOwner` was added to `Recipes` and implemented by `MongoRecipeDB` (query) and `driveRecipes` (in-memory filter). Owner filtering in search goes through `RecipeSearchFilter.Owner` + `IDs()`.
+2. The `RecipeDB` interface keeps its existing shape (`db.DB + Recipes + Clear()`); `ListByOwner` was added to `Recipes` and implemented by `MongoRecipeStore` (query) and `driveRecipes` (in-memory filter). Owner filtering in search goes through `RecipeSearchFilter.Owner` + `IDs()`.
 3. MongoDB queries use the custom `"id"` field (not `_id`); the `Recipe` struct has no bson tags, so no tag was added for `owner` either.
 4. The gin context key is the named constant `account.AccountContextKey`, not a string literal.
 5. Public read access required a **method-aware** exemption in the OAuth middleware (`exemptGETPathPrefixes`, GET only) — a plain prefix exemption for `/api/v1/recipes` would also have exempted POST/PUT/DELETE.

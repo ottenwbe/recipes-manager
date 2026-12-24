@@ -129,7 +129,7 @@ func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, cfg co
 There are two recipe interfaces, split by responsibility:
 
 * **`recipes.Recipes` / `recipes.RecipeStore`** (`internal/features/recipes/recipes_interface.go`) —
-  the account-scoped database interface, implemented by `MongoRecipeDB` only. It backs the REST
+  the account-scoped database interface, implemented by `MongoRecipeStore` only. It backs the REST
   API and the sync service (which copies source recipes into the database).
 * **`sources.SourceRecipes`** (`internal/features/sources/source.go`) — the minimal read-only
   interface (`List`, `Pictures`, `Num`) implemented by the per-account source providers
@@ -159,7 +159,7 @@ touch another account's data:
 4. **The owner is always an explicit `models.AccID` parameter.** The interface must not resolve
    the account from request context — it is also used by the sync service and by tests.
 5. **Unscoped helpers stay off the interface.** Methods that ignore accounts entirely
-   (`MongoRecipeDB`'s concrete `Update`, `Remove`, `GetByName`, `RemoveByName`) exist as
+   (`MongoRecipeStore`'s concrete `Update`, `Remove`, `GetByName`, `RemoveByName`) exist as
    concrete methods for internal and test use only. Account-facing handlers must never call
    them.
 

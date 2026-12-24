@@ -75,10 +75,10 @@ var _ = Describe("recipes db", func() {
 		AfterEach(func() {
 			// clean db for testing
 			c, cancel := createContext()
-			recipeDB.(*MongoRecipeDB).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
+			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
 			cancel()
 			c, cancel = createContext()
-			recipeDB.(*MongoRecipeDB).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
+			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
 			cancel()
 			err = coreDB.Close()
 			Expect(err).ToNot(HaveOccurred())
@@ -125,10 +125,10 @@ var _ = Describe("recipes db", func() {
 		AfterEach(func() {
 			// clean db for testing
 			c, cancel := createContext()
-			recipeDB.(*MongoRecipeDB).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
+			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
 			cancel()
 			c, cancel = createContext()
-			recipeDB.(*MongoRecipeDB).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
+			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
 			cancel()
 			err = coreDB.Close()
 			Expect(err).ToNot(HaveOccurred())
@@ -204,7 +204,7 @@ var _ = Describe("recipes db", func() {
 			err      error
 			coreDB   db.DB
 			recipeDB RecipeStore
-			mongoDB  *MongoRecipeDB
+			mongoDB  *MongoRecipeStore
 		)
 
 		BeforeEach(func() {
@@ -213,16 +213,16 @@ var _ = Describe("recipes db", func() {
 			Expect(err).ToNot(HaveOccurred())
 			recipeDB, err = NewRecipeStore(coreDB)
 			Expect(err).ToNot(HaveOccurred())
-			mongoDB = recipeDB.(*MongoRecipeDB)
+			mongoDB = recipeDB.(*MongoRecipeStore)
 		})
 
 		AfterEach(func() {
 			// clean db for testing
 			c, cancel := createContext()
-			recipeDB.(*MongoRecipeDB).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
+			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
 			cancel()
 			c, cancel = createContext()
-			recipeDB.(*MongoRecipeDB).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
+			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
 			cancel()
 
 			err = coreDB.Close()

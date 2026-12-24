@@ -379,7 +379,7 @@ var _ = Describe("recipesAPI", func() {
 			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
 			Expect(err).ToNot(HaveOccurred())
 
-			retrievedRecipe, err := recipes.(*MongoRecipeDB).GetByName(POSTTEST)
+			retrievedRecipe, err := recipes.(*MongoRecipeStore).GetByName(POSTTEST)
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(201))
@@ -443,13 +443,13 @@ var _ = Describe("recipesAPI", func() {
 			// post updated recipe
 			client := &http.Client{}
 			recipeJSON, _ = json.Marshal(recipe)
-			retrievedRecipe, _ := recipes.(*MongoRecipeDB).GetByName(POSTTEST)
+			retrievedRecipe, _ := recipes.(*MongoRecipeStore).GetByName(POSTTEST)
 			request, _ := http.NewRequest(http.MethodPut, apiBaseURL()+"/api/v1/recipes/"+retrievedRecipe.ID.String(), bytes.NewBuffer(recipeJSON))
 			request.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(request)
 			Expect(err).ToNot(HaveOccurred())
 
-			retrievedRecipe, err = recipes.(*MongoRecipeDB).GetByName(POSTTEST)
+			retrievedRecipe, err = recipes.(*MongoRecipeStore).GetByName(POSTTEST)
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(204))
