@@ -11,6 +11,30 @@ import (
 	"github.com/ottenwbe/recipes-manager/models"
 )
 
+const (
+	// SERVINGS keyword used as part of the url
+	SERVINGS = "servings"
+	// RECIPE keyword used as part of the url
+	RECIPE = "recipe"
+	// NAME keyword used as part of the url
+	NAME = "name"
+	// INGREDIENT keyword used as part of the url
+	INGREDIENT = "ingredient"
+	// DESCRIPTION keyword used as part of the url
+	DESCRIPTION = "description"
+	// OWNER keyword used as part of the url
+	OWNER = "owner"
+)
+
+// Security Constants for input validation.
+// The recipe payload limits (MaxRecipeNameLength, MaxRecipeDescLength,
+// MaxPictureNameLength, ingredient limits) live in models/validation.go so
+// the API and the sync/import path share them; only the HTTP-layer query
+// limit is defined here.
+const (
+	MaxSearchQueryLength = 200
+)
+
 // extractServings parses the optional "servings" query parameter. It returns
 // -1 (do not scale) when the parameter is absent, and an error when it is
 // present but not a valid int8 — callers turn that into a 400 response.

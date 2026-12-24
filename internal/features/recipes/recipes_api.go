@@ -13,30 +13,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const (
-	// SERVINGS keyword used as part of the url
-	SERVINGS = "servings"
-	// RECIPE keyword used as part of the url
-	RECIPE = "recipe"
-	// NAME keyword used as part of the url
-	NAME = "name"
-	// INGREDIENT keyword used as part of the url
-	INGREDIENT = "ingredient"
-	// DESCRIPTION keyword used as part of the url
-	DESCRIPTION = "description"
-	// OWNER keyword used as part of the url
-	OWNER = "owner"
-)
-
-// Security Constants for input validation.
-// The recipe payload limits (MaxRecipeNameLength, MaxRecipeDescLength,
-// MaxPictureNameLength, ingredient limits) live in models/validation.go so
-// the API and the sync/import path share them; only the HTTP-layer query
-// limit is defined here.
-const (
-	MaxSearchQueryLength = 200
-)
-
 // API for recipes
 type API struct {
 	handler server.Handler
