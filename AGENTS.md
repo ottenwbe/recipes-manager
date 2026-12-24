@@ -61,6 +61,13 @@ All tests use **Ginkgo v2 + Gomega** (already in `go.mod`). Do not write plain `
 - New package? Add a `<pkg>_suite_test.go` bootstrap with `RunSpecs` before adding specs.
 - **Specs must not leak global state or depend on execution order.** Ginkgo randomizes the top-level container order on every run, so later-running specs must see the same configuration as earlier ones. Suite bootstraps own suite-wide config defaults (e.g., `sources_suite_test.go` enables `drive.enabled`); specs must not override those in `BeforeEach`/`AfterEach` — if a spec truly needs a different value, save and restore the exact previous value and never leave a default behind that breaks other specs.
 
+### Test file layout
+
+- **Every non-test `*.go` file has a corresponding `*_test.go`** with the same base name, holding that file's unit specs: `service.go` → `service_test.go`, `query.go` → `query_test.go`, etc. When you rename or split a source file, move/rename its test file the same way (`git mv` to keep history).
+- All specs are **behavior-driven**: Ginkgo v2 `Describe`/`Context`/`It` with Gomega matchers, as shown above. No plain `testing` table tests.
+- Specs that exercise a **whole feature across several files or layers** (e.g. store + HTTP API together, like the recipe ownership/visibility specs) are **integration tests** and live in `<package>_test.go` (e.g. `recipes_test.go`) — not in per-file test files. The suite bootstrap stays in `<package>_suite_test.go`.
+- Keep per-file test files focused on their own unit; shared test helpers (fakes, request helpers) may live in the `<package>_test.go` integration file.
+
 ## Configuration Management
 
 All configuration follows a consistent pattern to ensure maintainability, testability, and explicit dependencies:
