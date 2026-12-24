@@ -20,6 +20,12 @@ import (
 // (AllowUnauthenticatedWrites) are owned by it.
 var nilOwner = models.AccID(uuid.Nil)
 
+// testContext returns a standalone operation context for test setup/teardown
+// (production code derives its timeout from the caller's ctx via dbOpTimeout).
+func testContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), dbOpTimeout)
+}
+
 // getByName/removeByName are scoped test helpers replacing the former unscoped
 // legacy store methods: look up by (unique) name, then act via the owner-scoped
 // interface methods.
@@ -99,10 +105,10 @@ var _ = Describe("recipes db", func() {
 
 		AfterEach(func() {
 			// clean db for testing
-			c, cancel := createContext()
+			c, cancel := testContext()
 			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
 			cancel()
-			c, cancel = createContext()
+			c, cancel = testContext()
 			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
 			cancel()
 			err = coreDB.Close()
@@ -149,10 +155,10 @@ var _ = Describe("recipes db", func() {
 
 		AfterEach(func() {
 			// clean db for testing
-			c, cancel := createContext()
+			c, cancel := testContext()
 			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
 			cancel()
-			c, cancel = createContext()
+			c, cancel = testContext()
 			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
 			cancel()
 			err = coreDB.Close()
@@ -241,10 +247,10 @@ var _ = Describe("recipes db", func() {
 
 		AfterEach(func() {
 			// clean db for testing
-			c, cancel := createContext()
+			c, cancel := testContext()
 			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("pics").Drop(c)
 			cancel()
-			c, cancel = createContext()
+			c, cancel = testContext()
 			recipeDB.(*MongoRecipeStore).MongoClient().Client.Database("recipes-manager").Collection("recipes").Drop(c)
 			cancel()
 

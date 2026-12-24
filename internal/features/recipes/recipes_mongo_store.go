@@ -615,8 +615,3 @@ func (m *MongoRecipeStore) getRecipesCollection() *mongo.Collection {
 func (m *MongoRecipeStore) getPictureCollection() *mongo.Collection {
 	return m.mongoClient.Client.Database(DATABASE).Collection(PICTURES)
 }
-
-// createContext is used by tests that need a standalone operation context.
-func createContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), dbOpTimeout)
-}
