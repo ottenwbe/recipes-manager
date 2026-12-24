@@ -5,17 +5,10 @@ package recipes
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
-	"strconv"
 
-	"github.com/google/uuid"
-	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/server"
-	"github.com/ottenwbe/recipes-manager/internal/server/auth"
-
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 )
@@ -435,64 +428,10 @@ func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 	// the account; a foreign or missing recipe yields the same uniform 404
 	// (anti-enumeration)
 	if err := rAPI.service.RemoveByOwner(recipeID, acc.ID); err != nil {
-		if errors.Is(err, ErrNotFoundOrNotOwned) {
-			c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
-			return
-		}
-		log.WithError(err).Error("Could not Delete models.Recipe")
-		c.JSON(http.StatusInternalServerError, server.H{"error": "could not delete recipe", "id": recipeID})
-	} else {
-		c.Status(http.StatusNoContent) // 204 is more idiomatic for a successful DELETE with no body
+		writeServiceError(c, err, "could not delete recipe")
+		return
 	}
-}
-
-// currentAccount returns the account of the authenticated user from the gin
-// context (set by the auth middleware under account.AccountContextKey).
-// When keycloak authentication is disabled, operations require the explicit
-// security.allowUnauthenticatedWrites development setting, which allows the
-// API to be exercised without an authenticated account.
-//
-// In that development mode we return a placeholder account whose ID is the
-// nil UUID. This keeps acc non-nil so handlers can safely use acc.ID (e.g. for
-// visibility filtering and ownership checks) without special-casing nil;
-// recipes created in dev mode are owned by the nil UUID.
-func currentAccount(c *server.APICallContext) (*models.Account, error) {
-	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
-		if !config.Config.GetBool(auth.AllowUnauthenticatedWritesCfg) {
-			return nil, errors.New("authentication required")
-		}
-		return &models.Account{}, nil
-	}
-	value, exists := c.Get(account.AccountContextKey)
-	if !exists {
-		return nil, errors.New("authentication required")
-	}
-	acc, ok := value.(*models.Account)
-	if !ok || acc == nil {
-		return nil, errors.New("authentication required")
-	}
-	return acc, nil
-}
-
-// requireAccount returns the authenticated account for this request. On
-// authentication failure it writes the 401 response itself and returns
-// false, so handlers can simply:
-//
-//	acc, ok := requireAccount(c)
-//	if !ok {
-//		return
-//	}
-//
-// It never returns a nil account together with true (currentAccount either
-// fails or returns the dev-mode placeholder), so acc is safe to use after
-// the ok check.
-func requireAccount(c *server.APICallContext) (*models.Account, bool) {
-	acc, err := currentAccount(c)
-	if err != nil || acc == nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
-		return nil, false
-	}
-	return acc, true
+	c.Status(http.StatusNoContent) // 204 is more idiomatic for a successful DELETE with no body
 }
 
 // writeServiceError maps a service error to the HTTP response: a
@@ -510,70 +449,4 @@ func writeServiceError(c *server.APICallContext, err error, fallbackMsg string) 
 	}
 	log.WithError(err).Error("Recipe service operation failed")
 	c.JSON(http.StatusInternalServerError, server.H{"error": fallbackMsg})
-}
-
-// extractServings parses the optional "servings" query parameter. It returns
-// -1 (do not scale) when the parameter is absent, and an error when it is
-// present but not a valid int8 — callers turn that into a 400 response.
-func extractServings(query url.Values) (int8, error) {
-	if len(query[SERVINGS]) == 0 {
-		return -1, nil
-	}
-	servingsS := query[SERVINGS][0]
-	num, err := strconv.ParseInt(servingsS, 10, 8)
-	if err != nil {
-		return 0, fmt.Errorf("invalid servings value %q", servingsS)
-	}
-	return int8(num), nil
-}
-
-func extractSearchString(query url.Values, param string) string {
-	var result = ""
-
-	if len(query[param]) > 0 {
-		result = query[param][0]
-	}
-
-	return result
-}
-
-func extractIngredientSearchArray(query url.Values) []string {
-	return query[INGREDIENT]
-}
-
-func extractSearchFilter(query url.Values) (*models.RecipeSearchFilter, error) {
-	owner, err := extractOwner(query)
-	if err != nil {
-		return nil, err
-	}
-	filter := &models.RecipeSearchFilter{
-		Ingredient:  extractIngredientSearchArray(query),
-		Name:        extractSearchString(query, NAME),
-		Description: extractSearchString(query, DESCRIPTION),
-		Owner:       owner,
-	}
-	if len(filter.Name) > MaxSearchQueryLength || len(filter.Description) > MaxSearchQueryLength {
-		return nil, fmt.Errorf("search query too long (max %d characters)", MaxSearchQueryLength)
-	}
-	for _, ingredient := range filter.Ingredient {
-		if len(ingredient) > MaxSearchQueryLength {
-			return nil, fmt.Errorf("ingredient search too long (max %d characters)", MaxSearchQueryLength)
-		}
-	}
-	return filter, nil
-}
-
-// extractOwner parses the optional "owner" query parameter. It returns the
-// nil UUID when the parameter is absent, and an error when it is present but
-// not a valid UUID — callers turn that into a 400 response.
-func extractOwner(query url.Values) (models.AccID, error) {
-	owner := extractSearchString(query, OWNER)
-	if owner == "" {
-		return models.AccID(uuid.Nil), nil
-	}
-	id, err := uuid.Parse(owner)
-	if err != nil {
-		return models.AccID(uuid.Nil), fmt.Errorf("invalid owner value %q", owner)
-	}
-	return models.AccID(id), nil
 }
