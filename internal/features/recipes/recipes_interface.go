@@ -76,3 +76,7 @@ type RecipeStore interface {
 	// Clear drops all persisted recipe data (test/development helper)
 	Clear()
 }
+
+// Compile-time interface compliance: MongoRecipeStore is the only implementation.
+var _ RecipeStore = (*MongoRecipeStore)(nil)
+var _ Recipes = (*MongoRecipeStore)(nil)

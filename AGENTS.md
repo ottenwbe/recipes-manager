@@ -63,10 +63,14 @@ All tests use **Ginkgo v2 + Gomega** (already in `go.mod`). Do not write plain `
 
 ### Test file layout
 
-- **Every non-test `*.go` file has a corresponding `*_test.go`** with the same base name, holding that file's unit specs: `service.go` → `service_test.go`, `query.go` → `query_test.go`, etc. When you rename or split a source file, move/rename its test file the same way (`git mv` to keep history).
-- All specs are **behavior-driven**: Ginkgo v2 `Describe`/`Context`/`It` with Gomega matchers, as shown above. No plain `testing` table tests.
+These rules apply to packages under `internal/` and to `models/` (not to the root `main.go`).
+
+- **Every non-test `*.go` file with logic has a corresponding `*_test.go`** with the same base name, holding that file's unit specs: `service.go` → `service_test.go`, `query.go` → `query_test.go`, etc. When you rename or split a source file, move/rename its test file the same way (`git mv` to keep history).
+- **Declaration-only files** (interfaces, constants, sentinel errors — no behavior) are exempt from the test-file rule; instead put compile-time assertions in the source file itself, e.g. `var _ RecipeStore = (*MongoRecipeStore)(nil)` at the bottom of the interface file.
+- All specs are **behavior-driven**: Ginkgo v2 `Describe`/`Context`/`It` with Gomega matchers, as shown above. No plain `testing` table tests (Ginkgo's own `DescribeTable`/`Entry` is fine).
 - Specs that exercise a **whole feature across several files or layers** (e.g. store + HTTP API together, like the recipe ownership/visibility specs) are **integration tests** and live in `<package>_test.go` (e.g. `recipes_test.go`) — not in per-file test files. The suite bootstrap stays in `<package>_suite_test.go`.
 - Keep per-file test files focused on their own unit; shared test helpers (fakes, request helpers) may live in the `<package>_test.go` integration file.
+- **Coverage floor (ratchet):** CI must fail when a package's statement coverage drops below its committed baseline. The baseline is ratcheted upward as packages improve — the target for feature packages under `internal/features/` is **80%**. Do not set a hard 80% floor repo-wide today: packages with heavy external integration (e.g. `account`, `server/auth`) sit far below that and a hard floor would block every PR.
 
 ## Configuration Management
 
