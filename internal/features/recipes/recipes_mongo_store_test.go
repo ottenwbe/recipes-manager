@@ -431,5 +431,40 @@ var _ = Describe("recipes db", func() {
 			Expect(names.Recipes).To(ContainElement(expectedResult.ID.String()))
 		})
 
+		It("NumByOwner counts only the owner's recipes", func() {
+			owner := models.AccID(uuid.New())
+			r := models.NewRecipe(models.NewRecipeID())
+			r.Name = "num-by-owner"
+			r.Owner = owner
+			Expect(recipeDB.Insert(r)).To(Succeed())
+			defer mongoDB.RemoveByName(r.Name)
+
+			Expect(recipeDB.NumByOwner(owner)).To(Equal(int64(1)))
+			Expect(recipeDB.NumByOwner(models.AccID(uuid.New()))).To(Equal(int64(0)))
+		})
+
+		It("GetByName and RemoveByName work on the unscoped legacy helpers", func() {
+			r := models.NewRecipe(models.NewRecipeID())
+			r.Name = "by-name"
+			Expect(recipeDB.Insert(r)).To(Succeed())
+
+			got, err := mongoDB.GetByName("by-name")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(got.ID).To(Equal(r.ID))
+
+			Expect(mongoDB.RemoveByName("by-name")).To(Succeed())
+			_, err = mongoDB.GetByName("by-name")
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("legacy unscoped Remove deletes by id", func() {
+			r := models.NewRecipe(models.NewRecipeID())
+			r.Name = "legacy-remove"
+			Expect(recipeDB.Insert(r)).To(Succeed())
+
+			Expect(mongoDB.Remove(r.ID)).To(Succeed())
+			Expect(recipeDB.Get(r.ID, nilOwner).ID).To(Equal(models.InvalidRecipeID()))
+		})
+
 	})
 })

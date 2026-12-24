@@ -234,6 +234,29 @@ var _ = Describe("recipesAPI", func() {
 			Expect(resp.StatusCode).To(Equal(400))
 		})
 
+		It("returns a single picture by name", func() {
+			id := createAndPersistDefaultRecipe(recipes)
+			defer func() { recipes.RemoveByOwner(id, nilOwner) }()
+			Expect(recipes.AddPicture(&models.RecipePicture{ID: id, Name: "pic1", Picture: "base64"}, nilOwner)).To(Succeed())
+
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + id.String() + "/pictures/pic1")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(200))
+
+			var pic models.RecipePicture
+			_ = json.NewDecoder(resp.Body).Decode(&pic)
+			Expect(pic.Name).To(Equal("pic1"))
+		})
+
+		It("returns 404 for a missing picture of an existing recipe", func() {
+			id := createAndPersistDefaultRecipe(recipes)
+			defer func() { recipes.RemoveByOwner(id, nilOwner) }()
+
+			resp, err := http.Get(apiBaseURL() + "/api/v1/recipes/" + id.String() + "/pictures/nope")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(404))
+		})
+
 		It("returns all pictures of a persisted recipe", func() {
 			id := createAndPersistDefaultRecipe(recipes)
 			defer func() { // delete recently created recipe
