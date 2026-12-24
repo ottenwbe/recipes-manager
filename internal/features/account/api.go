@@ -22,14 +22,14 @@ import (
 
 // Security Constants
 const (
-	MaxFileSize             = 10 * 1024 * 1024 // 10MB
-	MaxRecipeNameLength     = 200
-	MaxRecipeDescLength     = 5000
-	MaxSearchQueryLength    = 200
-	MaxIngredientLength     = 100
-	MaxPictureNameLength    = 255
+	MaxFileSize = 10 * 1024 * 1024 // 10MB
+	// AllowedRedirectHostsCfg configures the redirect allowlist.
 	AllowedRedirectHostsCfg = "account.allowed_redirect_hosts"
 )
+
+// The recipe payload limits (name/description/picture/ingredient lengths) are
+// owned by the models package (models/validation.go) and must not be
+// duplicated here.
 
 // isSafeRedirect validates that a redirect URL is safe (no open redirect)
 // Only allows relative URLs or URLs to allowed hosts.
@@ -93,7 +93,7 @@ type AuthStatusResponse struct {
 
 // RecipeRepository interface for cascading account deletion
 type RecipeDeleter interface {
-	RemoveAllByOwner(ownerID models.AccID) error
+	RemoveAllByOwner(ctx context.Context, ownerID models.AccID) error
 }
 
 // SourceDeleter deletes all source connections of an account (local source
@@ -606,7 +606,7 @@ func (a *AuthKeyCloakAPI) handleDeleteAccount() func(c *server.APICallContext) {
 
 		// Delete all recipes owned by this account
 		if a.recipeDeleter != nil {
-			if err := a.recipeDeleter.RemoveAllByOwner(acc.ID); err != nil {
+			if err := a.recipeDeleter.RemoveAllByOwner(c.Request.Context(), acc.ID); err != nil {
 				log.WithError(err).Errorf("Failed to delete recipes for account %s", acc.ID)
 				// Continue with account deletion even if recipe deletion fails
 			}

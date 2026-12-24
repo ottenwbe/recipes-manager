@@ -61,6 +61,17 @@ All tests use **Ginkgo v2 + Gomega** (already in `go.mod`). Do not write plain `
 - New package? Add a `<pkg>_suite_test.go` bootstrap with `RunSpecs` before adding specs.
 - **Specs must not leak global state or depend on execution order.** Ginkgo randomizes the top-level container order on every run, so later-running specs must see the same configuration as earlier ones. Suite bootstraps own suite-wide config defaults (e.g., `sources_suite_test.go` enables `drive.enabled`); specs must not override those in `BeforeEach`/`AfterEach` — if a spec truly needs a different value, save and restore the exact previous value and never leave a default behind that breaks other specs.
 
+### Test file layout
+
+These rules apply to packages under `internal/` and to `models/` (not to the root `main.go`).
+
+- **Every non-test `*.go` file with logic has a corresponding `*_test.go`** with the same base name, holding that file's unit specs: `service.go` → `service_test.go`, `query.go` → `query_test.go`, etc. When you rename or split a source file, move/rename its test file the same way (`git mv` to keep history).
+- **Declaration-only files** (interfaces, constants, sentinel errors — no behavior) are exempt from the test-file rule; instead put compile-time assertions in the source file itself, e.g. `var _ RecipeStore = (*MongoRecipeStore)(nil)` at the bottom of the interface file.
+- All specs are **behavior-driven**: Ginkgo v2 `Describe`/`Context`/`It` with Gomega matchers, as shown above. No plain `testing` table tests (Ginkgo's own `DescribeTable`/`Entry` is fine).
+- Specs that exercise a **whole feature across several files or layers** (e.g. store + HTTP API together, like the recipe ownership/visibility specs) are **integration tests** and live in `<package>_test.go` (e.g. `recipes_test.go`) — not in per-file test files. The suite bootstrap stays in `<package>_suite_test.go`.
+- Keep per-file test files focused on their own unit; shared test helpers (fakes, request helpers) may live in the `<package>_test.go` integration file.
+- **Coverage floor (ratchet):** CI must fail when a package's statement coverage drops below its committed baseline. The baseline is ratcheted upward as packages improve — the target for feature packages under `internal/features/` is **80%**. Do not set a hard 80% floor repo-wide today: packages with heavy external integration (e.g. `account`, `server/auth`) sit far below that and a hard floor would block every PR.
+
 ## Configuration Management
 
 All configuration follows a consistent pattern to ensure maintainability, testability, and explicit dependencies:
@@ -128,8 +139,8 @@ func AddAuthAPIsToHandler(handler server.Handler, repo AccountRepository, cfg co
 
 There are two recipe interfaces, split by responsibility:
 
-* **`recipes.Recipes` / `recipes.RecipeDB`** (`internal/features/recipes/recipes_interface.go`) —
-  the account-scoped database interface, implemented by `MongoRecipeDB` only. It backs the REST
+* **`recipes.Recipes` / `recipes.RecipeStore`** (`internal/features/recipes/recipes_interface.go`) —
+  the account-scoped database interface, implemented by `MongoRecipeStore` only. It backs the REST
   API and the sync service (which copies source recipes into the database).
 * **`sources.SourceRecipes`** (`internal/features/sources/source.go`) — the minimal read-only
   interface (`List`, `Pictures`, `Num`) implemented by the per-account source providers
@@ -138,6 +149,10 @@ There are two recipe interfaces, split by responsibility:
   scoping** — the data is isolated by construction. Providers must never implement
   `recipes.Recipes`; the sync service stamps `recipe.Owner = accountID` before inserting into
   the database.
+
+All `Recipes`/`RecipeStore` methods take `ctx context.Context` as their **first parameter**; handlers pass
+`c.Request.Context()` so cancellation and deadlines reach the database layer (the store additionally wraps
+it in a 10s operation timeout). The sync service and tests pass their own ctx (e.g. `context.Background()`).
 
 All `Recipes` methods follow one scoping convention, so account-facing code can never accidentally
 touch another account's data:
@@ -158,10 +173,10 @@ touch another account's data:
    from `recipe.Owner`.
 4. **The owner is always an explicit `models.AccID` parameter.** The interface must not resolve
    the account from request context — it is also used by the sync service and by tests.
-5. **Unscoped helpers stay off the interface.** Methods that ignore accounts entirely
-   (`MongoRecipeDB`'s concrete `Update`, `Remove`, `GetByName`, `RemoveByName`) exist as
-   concrete methods for internal and test use only. Account-facing handlers must never call
-   them.
+5. **No unscoped helpers exist.** Methods that ignore accounts entirely (the former concrete
+   `Update`, `Remove`, `GetByName`, `RemoveByName` on `MongoRecipeStore`) were removed: every
+   mutation goes through the owned-only `ByOwner` methods, and tests use scoped lookups plus
+   `Clear()`. Do not reintroduce account-ignoring methods on the store.
 
 When adding a method to `Recipes`, first decide its scope (accessible vs. owned-only) and
 name it accordingly; update this convention only consciously. Source providers only ever

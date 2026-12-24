@@ -22,7 +22,7 @@ import (
 type AccountSourceAPI struct {
 	accountSourceService AccountSourceService
 	syncService          SyncAccountSource
-	recipes              recipes.RecipeDB
+	recipes              recipes.RecipeStore
 }
 
 // AddAccountSourcesAPIToHandler registers account source API endpoints
@@ -30,7 +30,7 @@ func AddAccountSourcesAPIToHandler(
 	handler server.Handler,
 	accountSourceService AccountSourceService,
 	syncService SyncAccountSource,
-	recipes recipes.RecipeDB,
+	recipes recipes.RecipeStore,
 ) {
 	api := &AccountSourceAPI{
 		accountSourceService: accountSourceService,
@@ -391,7 +391,7 @@ func (a *AccountSourceAPI) triggerSync(c *server.APICallContext) {
 
 	// Trigger sync asynchronously
 	go func() {
-		if err := a.syncService.SyncAccountSource(acc.ID, sourceID); err != nil {
+		if err := a.syncService.SyncAccountSource(c.Request.Context(), acc.ID, sourceID); err != nil {
 			log.WithError(err).Error("Sync failed")
 		}
 	}()
@@ -478,7 +478,7 @@ func (a *AccountSourceAPI) importFromAccountSource(c *server.APICallContext) {
 
 	// Trigger sync which will import recipes; the sync returns the number of
 	// recipes inserted/updated locally
-	count, err := a.syncService.SyncWithCount(acc.ID, sourceID)
+	count, err := a.syncService.SyncWithCount(c.Request.Context(), acc.ID, sourceID)
 	if err != nil {
 		log.WithError(err).Error("Failed to sync and import recipes")
 		if errors.Is(err, ErrRateLimited) {
@@ -571,7 +571,7 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 
 	// Get recipes owned by the account (export never touches other accounts'
 	// recipes — ListByOwner only)
-	ownedRecipes := a.recipes.ListByOwner(acc.ID)
+	ownedRecipes := a.recipes.ListByOwner(c.Request.Context(), acc.ID)
 
 	// Filter by requested recipe IDs if provided
 	var filteredRecipes []*models.Recipe
@@ -612,6 +612,15 @@ func (a *AccountSourceAPI) exportToAccountSource(c *server.APICallContext) {
 		"sourceType": accountSource.Type,
 		"exported":   exported,
 	}).Info("Recipes exported successfully")
+
+	// Record the export as the last sync operation (best effort)
+	if _, err := a.accountSourceService.UpdateAccountSource(acc.ID, sourceID, map[string]interface{}{
+		"syncStatus":        models.SyncStatusSynced,
+		"lastSyncedAt":      time.Now(),
+		"lastSyncOperation": models.SyncOperationExport,
+	}); err != nil {
+		log.WithError(err).Warn("Could not record export operation on the account source")
+	}
 
 	c.JSON(http.StatusOK, ExportResponse{
 		Exported: exported,

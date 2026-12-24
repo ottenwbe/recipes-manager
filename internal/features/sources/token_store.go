@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/ottenwbe/recipes-manager/internal/config"
 	"golang.org/x/oauth2"
@@ -22,8 +23,15 @@ import (
 // RECIPES_MANAGER_DRIVE_TOKENENCRYPTIONKEY via the config's AutomaticEnv.
 const TokenEncryptionKeyCfg = "drive.tokenEncryptionKey" // #nosec G101 -- this is a config key name, not a credential
 
+// DriveTokenDirectoryCfg is the config key for the directory per-account
+// token files are stored in. Empty means the process working directory (the
+// historical location). Bound to env var
+// RECIPES_MANAGER_DRIVE_TOKENDIRECTORY via the config's AutomaticEnv.
+const DriveTokenDirectoryCfg = "drive.token.directory" // #nosec G101 -- this is a config key name, not a credential
+
 func init() {
 	config.Config.SetDefault(TokenEncryptionKeyCfg, "")
+	config.Config.SetDefault(DriveTokenDirectoryCfg, "")
 }
 
 // errNoEncryptionKey is returned when an encrypted token file is read/written
@@ -76,8 +84,9 @@ func encryptToken(token *oauth2.Token) ([]byte, error) {
 	return gcm.Seal(nonce, nonce, plain, nil), nil
 }
 
-// decryptToken reverses encryptToken. If no encryption key is configured, the
-// data is treated as plaintext JSON (legacy/dev format).
+// decryptToken reverses encryptToken. It returns errNoEncryptionKey when no
+// encryption key is configured. (The legacy plaintext fallback lives in
+// readTokenFile and only applies when a key is configured.)
 func decryptToken(data []byte) (*oauth2.Token, error) {
 	key := encryptionKey()
 	if key == nil {
@@ -106,16 +115,30 @@ func decryptToken(data []byte) (*oauth2.Token, error) {
 	return tok, nil
 }
 
-// saveEncryptedTokenFile writes the token to file, encrypted when a key is configured
+// saveEncryptedTokenFile writes the token to file, encrypted when a key is configured.
+// The write is atomic (temp file + rename) so a crash mid-write cannot leave
+// a truncated token file behind.
 func saveEncryptedTokenFile(file string, token *oauth2.Token) error {
 	data, err := encryptToken(token)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(file, data, 0600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".token-*")
+	if err != nil {
 		return err
 	}
-	return os.Chmod(file, 0600)
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }() // no-op after a successful rename
+	if err := tmp.Chmod(0600); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, file)
 }
 
 // readTokenFile reads and decrypts (if a key is configured) a token file

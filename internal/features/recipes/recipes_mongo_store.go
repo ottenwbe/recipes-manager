@@ -1,6 +1,4 @@
-/*
- * MIT License - see LICENSE file for details
- */
+// SPDX-License-Identifier: MIT
 
 package recipes
 
@@ -30,28 +28,31 @@ const (
 	RECIPES = "recipes"
 	// PICTURES index
 	PICTURES = "pics"
+	// dbOpTimeout bounds a single database operation; derived from the
+	// caller's context via context.WithTimeout(ctx, dbOpTimeout)
+	dbOpTimeout = 10 * time.Second
 )
 
-// MongoRecipeDB implements the models.Recipe interface to read and write Recipes to and from a Mongo DB
-type MongoRecipeDB struct {
+// MongoRecipeStore implements the models.Recipe interface to read and write Recipes to and from a Mongo DB
+type MongoRecipeStore struct {
 	mongoClient *db.MongoClient
 }
 
 // MongoClient returns the underlying db.MongoClient
-func (m *MongoRecipeDB) MongoClient() *db.MongoClient {
+func (m *MongoRecipeStore) MongoClient() *db.MongoClient {
 	return m.mongoClient
 }
 
 // Clear drops all collections
-func (m *MongoRecipeDB) Clear() {
+func (m *MongoRecipeStore) Clear(ctx context.Context) {
 	c := m.getRecipesCollection()
-	co, cancel := createContext()
+	co, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	if err := c.Drop(co); err != nil {
 		log.WithError(err).Error("Could not drop recipes from MongoDB")
 	}
 	cancel()
 	r := m.getPictureCollection()
-	co, cancel = createContext()
+	co, cancel = context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	if err := r.Drop(co); err != nil {
 		log.WithError(err).Error("Could not drop pictures from MongoDB")
@@ -59,12 +60,12 @@ func (m *MongoRecipeDB) Clear() {
 }
 
 // ListByOwner returns all recipes owned by the given account
-func (m *MongoRecipeDB) ListByOwner(owner models.AccID) (recipes []*models.Recipe) {
+func (m *MongoRecipeStore) ListByOwner(ctx context.Context, owner models.AccID) (recipes []*models.Recipe) {
 
 	collection := m.getRecipesCollection()
 
 	recipes = make([]*models.Recipe, 0)
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	cursor, err := collection.Find(c, bson.M{"owner": owner})
 	if err != nil {
@@ -83,11 +84,11 @@ func (m *MongoRecipeDB) ListByOwner(owner models.AccID) (recipes []*models.Recip
 // List returns all recipes accessible to the given account:
 // - All PUBLIC recipes from all users
 // - All PRIVATE recipes owned by the account
-func (m *MongoRecipeDB) List(owner models.AccID) (recipes []*models.Recipe) {
+func (m *MongoRecipeStore) List(ctx context.Context, owner models.AccID) (recipes []*models.Recipe) {
 	collection := m.getRecipesCollection()
 
 	recipes = make([]*models.Recipe, 0)
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 
 	// Query: accessible = NOT private OR owned by the user.
@@ -115,11 +116,11 @@ func (m *MongoRecipeDB) List(owner models.AccID) (recipes []*models.Recipe) {
 }
 
 // Num returns the number of recipes accessible to the given account
-func (m *MongoRecipeDB) Num(owner models.AccID) int64 {
+func (m *MongoRecipeStore) Num(ctx context.Context, owner models.AccID) int64 {
 
 	collection := m.getRecipesCollection()
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	// accessible = NOT private OR owned by the account
 	query := bson.M{
@@ -137,11 +138,11 @@ func (m *MongoRecipeDB) Num(owner models.AccID) int64 {
 }
 
 // NumByOwner returns the number of recipes owned by the given account
-func (m *MongoRecipeDB) NumByOwner(owner models.AccID) int64 {
+func (m *MongoRecipeStore) NumByOwner(ctx context.Context, owner models.AccID) int64 {
 
 	collection := m.getRecipesCollection()
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	num, err := collection.CountDocuments(c, bson.M{"owner": owner})
 	if err != nil {
@@ -194,7 +195,7 @@ func RecipeToBsonM(searchQuery *models.RecipeSearchFilter) bson.M {
 
 // IDs returns the IDs of all recipes accessible to the given account
 // (public + the account's private recipes) that match the filter query
-func (m *MongoRecipeDB) IDs(searchQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
+func (m *MongoRecipeStore) IDs(ctx context.Context, searchQuery *models.RecipeSearchFilter, owner models.AccID) models.RecipeList {
 	collection := m.getRecipesCollection()
 
 	recipes := make([]*models.Recipe, 0)
@@ -221,7 +222,7 @@ func (m *MongoRecipeDB) IDs(searchQuery *models.RecipeSearchFilter, owner models
 	bsonS, _ := json.Marshal(finalQuery)
 	log.WithField("json", string(bsonS)).Debug("Query for Accessible IDs")
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	cursor, err := collection.Find(c, finalQuery, findOptions)
 	if err != nil {
@@ -249,12 +250,12 @@ func (m *MongoRecipeDB) IDs(searchQuery *models.RecipeSearchFilter, owner models
 
 // Get returns the recipe with the given ID if it is accessible to the given
 // account (owned or public), an invalid recipe otherwise
-func (m *MongoRecipeDB) Get(id models.RecipeID, owner models.AccID) *models.Recipe {
+func (m *MongoRecipeStore) Get(ctx context.Context, id models.RecipeID, owner models.AccID) *models.Recipe {
 
 	collection := m.getRecipesCollection()
 
 	recipe := models.NewInvalidRecipe()
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	// accessible = NOT private OR owned by the account; "not private" also
 	// covers missing/legacy visibility values
@@ -276,12 +277,12 @@ func (m *MongoRecipeDB) Get(id models.RecipeID, owner models.AccID) *models.Reci
 
 // GetByOwner returns the recipe with the given ID if it is owned by the given
 // account, an invalid recipe otherwise
-func (m *MongoRecipeDB) GetByOwner(id models.RecipeID, owner models.AccID) *models.Recipe {
+func (m *MongoRecipeStore) GetByOwner(ctx context.Context, id models.RecipeID, owner models.AccID) *models.Recipe {
 
 	collection := m.getRecipesCollection()
 
 	recipe := models.NewInvalidRecipe()
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	result := collection.FindOne(c, bson.M{"id": id, "owner": owner})
 
@@ -295,24 +296,24 @@ func (m *MongoRecipeDB) GetByOwner(id models.RecipeID, owner models.AccID) *mode
 
 // Pictures returns all pictures of the recipe if the recipe is accessible to
 // the given account, an empty map otherwise
-func (m *MongoRecipeDB) Pictures(id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
-	recipe := m.Get(id, owner)
+func (m *MongoRecipeStore) Pictures(ctx context.Context, id models.RecipeID, owner models.AccID) map[string]*models.RecipePicture {
+	recipe := m.Get(ctx, id, owner)
 	if recipe.ID == models.InvalidRecipeID() {
 		return make(map[string]*models.RecipePicture, 0)
 	}
-	return m.picturesOf(id)
+	return m.picturesOf(ctx, id)
 }
 
 // picturesOf returns all pictures for a given recipe (unscoped; the caller
 // must have established access to the recipe)
-func (m *MongoRecipeDB) picturesOf(id models.RecipeID) map[string]*models.RecipePicture {
+func (m *MongoRecipeStore) picturesOf(ctx context.Context, id models.RecipeID) map[string]*models.RecipePicture {
 
 	collection := m.getPictureCollection()
 
 	recipePictures := make([]*models.RecipePicture, 0)
 	result := make(map[string]*models.RecipePicture, 0)
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	cursor, err := collection.Find(c, bson.M{"id": id})
 	if err != nil {
@@ -334,35 +335,24 @@ func (m *MongoRecipeDB) picturesOf(id models.RecipeID) map[string]*models.Recipe
 	return result
 }
 
-// Remove removes a recipe by id
-func (m *MongoRecipeDB) Remove(id models.RecipeID) error {
-	c := m.getRecipesCollection()
-
-	ctx, cancel := createContext()
-	defer cancel()
-	_, err := c.DeleteOne(ctx, bson.M{"id": id})
-
-	return err
-}
-
 // Picture returns the picture with the given name of the recipe if the recipe
 // is accessible to the given account, an invalid picture otherwise
-func (m *MongoRecipeDB) Picture(id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
-	recipe := m.Get(id, owner)
+func (m *MongoRecipeStore) Picture(ctx context.Context, id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
+	recipe := m.Get(ctx, id, owner)
 	if recipe.ID == models.InvalidRecipeID() {
 		return models.NewInvalidRecipePicture()
 	}
-	return m.pictureOf(id, name)
+	return m.pictureOf(ctx, id, name)
 }
 
 // pictureOf returns a specific picture with a specific name for a specific
 // recipe (unscoped; the caller must have established access to the recipe)
-func (m *MongoRecipeDB) pictureOf(id models.RecipeID, name string) *models.RecipePicture {
+func (m *MongoRecipeStore) pictureOf(ctx context.Context, id models.RecipeID, name string) *models.RecipePicture {
 
 	collection := m.getPictureCollection()
 
 	recipePicture := models.NewInvalidRecipePicture()
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	dbResult := collection.FindOne(c, bson.M{"id": id, "name": name})
 
@@ -376,24 +366,24 @@ func (m *MongoRecipeDB) pictureOf(id models.RecipeID, name string) *models.Recip
 
 // AddPicture stores a picture for its recipe, but only if that recipe is
 // owned by the given account; returns ErrNotFoundOrNotOwned otherwise
-func (m *MongoRecipeDB) AddPicture(pic *models.RecipePicture, owner models.AccID) error {
+func (m *MongoRecipeStore) AddPicture(ctx context.Context, pic *models.RecipePicture, owner models.AccID) error {
 
 	collection := m.getPictureCollection()
 
-	recipe := m.GetByOwner(pic.ID, owner)
+	recipe := m.GetByOwner(ctx, pic.ID, owner)
 	if recipe.ID == models.InvalidRecipeID() {
 		return ErrNotFoundOrNotOwned
 	}
 
 	recipe.PictureLink = UniqueSlice(append(recipe.PictureLink, pic.Name))
 
-	err := m.Update(recipe.ID, recipe)
+	err := m.UpdateByOwner(ctx, pic.ID, owner, recipe)
 	if err != nil {
 		log.WithError(err).Error("Could not insert picture")
 		return err
 	}
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	_, err = collection.InsertOne(c, *pic)
 	if err != nil {
@@ -407,7 +397,7 @@ func (m *MongoRecipeDB) AddPicture(pic *models.RecipePicture, owner models.AccID
 // Random returns a random recipe accessible to the given account
 // (public + the account's private recipes), or an invalid recipe if there
 // are none
-func (m *MongoRecipeDB) Random(owner models.AccID) *models.Recipe {
+func (m *MongoRecipeStore) Random(ctx context.Context, owner models.AccID) *models.Recipe {
 	collection := m.getRecipesCollection()
 
 	// Query: accessible = NOT private OR owned by the user.
@@ -420,7 +410,7 @@ func (m *MongoRecipeDB) Random(owner models.AccID) *models.Recipe {
 		},
 	}
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 
 	// Use aggregation pipeline to filter then sample
@@ -446,30 +436,14 @@ func (m *MongoRecipeDB) Random(owner models.AccID) *models.Recipe {
 	return recipes[0]
 }
 
-// Update a recipe with a given recipe id
-func (m *MongoRecipeDB) Update(id models.RecipeID, recipe *models.Recipe) error {
-
-	collection := m.getRecipesCollection()
-
-	c, cancel := createContext()
-	defer cancel()
-	_, err := collection.ReplaceOne(c, bson.M{"id": id}, recipe)
-	if err != nil {
-		log.WithError(err).Error("Could not update recipe")
-		return err
-	}
-
-	return nil
-}
-
 // UpdateByOwner atomically replaces a recipe only if it is owned by the given
 // account. Returns ErrNotFoundOrNotOwned if no recipe matches id AND owner,
 // so the ownership check cannot be bypassed by a race between check and update.
-func (m *MongoRecipeDB) UpdateByOwner(id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
+func (m *MongoRecipeStore) UpdateByOwner(ctx context.Context, id models.RecipeID, owner models.AccID, recipe *models.Recipe) error {
 
 	collection := m.getRecipesCollection()
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	result, err := collection.ReplaceOne(c, bson.M{"id": id, "owner": owner}, recipe)
 	if err != nil {
@@ -485,11 +459,11 @@ func (m *MongoRecipeDB) UpdateByOwner(id models.RecipeID, owner models.AccID, re
 
 // RemoveByOwner atomically deletes a recipe only if it is owned by the given
 // account. Returns ErrNotFoundOrNotOwned if no recipe matches id AND owner.
-func (m *MongoRecipeDB) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
+func (m *MongoRecipeStore) RemoveByOwner(ctx context.Context, id models.RecipeID, owner models.AccID) error {
 
 	collection := m.getRecipesCollection()
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	result := collection.FindOneAndDelete(c, bson.M{"id": id, "owner": owner})
 	if err := result.Err(); err != nil {
@@ -504,10 +478,10 @@ func (m *MongoRecipeDB) RemoveByOwner(id models.RecipeID, owner models.AccID) er
 
 // RemoveAllByOwner deletes all recipes owned by the given account.
 // This is used for cascading deletion when an account is deleted.
-func (m *MongoRecipeDB) RemoveAllByOwner(owner models.AccID) error {
+func (m *MongoRecipeStore) RemoveAllByOwner(ctx context.Context, owner models.AccID) error {
 	collection := m.getRecipesCollection()
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 
 	// Delete all recipes owned by this account
@@ -522,11 +496,11 @@ func (m *MongoRecipeDB) RemoveAllByOwner(owner models.AccID) error {
 }
 
 // Insert a recipe into the database
-func (m *MongoRecipeDB) Insert(recipe *models.Recipe) error {
+func (m *MongoRecipeStore) Insert(ctx context.Context, recipe *models.Recipe) error {
 
 	collection := m.getRecipesCollection()
 
-	c, cancel := createContext()
+	c, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	_, err := collection.InsertOne(c, *recipe)
 	if err != nil {
@@ -538,42 +512,17 @@ func (m *MongoRecipeDB) Insert(recipe *models.Recipe) error {
 }
 
 // Ping MongoDB
-func (m *MongoRecipeDB) Ping() error {
+func (m *MongoRecipeStore) Ping() error {
 	return m.mongoClient.Ping()
 }
 
-// RemoveByName a recipe by name
-func (m *MongoRecipeDB) RemoveByName(name string) error {
-	c := m.getRecipesCollection()
-
-	ctx, cancel := createContext()
-	defer cancel()
-	_, err := c.DeleteOne(ctx, bson.M{"name": name})
-
-	return err
-}
-
-// GetByName a recipe from the database
-func (m *MongoRecipeDB) GetByName(name string) (*models.Recipe, error) {
-
-	collection := m.getRecipesCollection()
-
-	recipe := *models.NewInvalidRecipe()
-	c, cancel := createContext()
-	defer cancel()
-	cur := collection.FindOne(c, bson.M{"name": name})
-	err := cur.Decode(&recipe)
-
-	return &recipe, err
-}
-
 // Close the connection to the database
-func (m *MongoRecipeDB) Close() error {
+func (m *MongoRecipeStore) Close() error {
 	return m.StopDB()
 }
 
 // StartDB initializes the database connection
-func (m *MongoRecipeDB) StartDB(addr string) error {
+func (m *MongoRecipeStore) StartDB(addr string) error {
 	if m.mongoClient == nil {
 		m.mongoClient = &db.MongoClient{}
 	}
@@ -581,19 +530,19 @@ func (m *MongoRecipeDB) StartDB(addr string) error {
 }
 
 // StopDB closes the connection to the db
-func (m *MongoRecipeDB) StopDB() (err error) {
+func (m *MongoRecipeStore) StopDB() (err error) {
 	return m.mongoClient.StopDB()
 }
 
-func (m *MongoRecipeDB) ensureIndexes() error {
+func (m *MongoRecipeStore) ensureIndexes(ctx context.Context) error {
 	c := m.getRecipesCollection()
 
-	err := m.createTextIndex(c)
+	err := m.createTextIndex(ctx, c)
 	if err != nil {
 		return err
 	}
 
-	err = m.createDefaultRecipeIndex(c)
+	err = m.createDefaultRecipeIndex(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -605,13 +554,13 @@ func (m *MongoRecipeDB) ensureIndexes() error {
 		},
 		Options: options.Index().SetUnique(false).SetSparse(true),
 	}
-	ctx, cancel := createContext()
+	ctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	_, err = cPic.Indexes().CreateOne(ctx, index)
 	return err
 }
 
-func (*MongoRecipeDB) createDefaultRecipeIndex(c *mongo.Collection) error {
+func (*MongoRecipeStore) createDefaultRecipeIndex(ctx context.Context, c *mongo.Collection) error {
 	indexName := mongo.IndexModel{
 		Keys: bson.M{ // index in ascending order
 			"name": 1,
@@ -633,7 +582,7 @@ func (*MongoRecipeDB) createDefaultRecipeIndex(c *mongo.Collection) error {
 		Options: options.Index().SetUnique(false).SetSparse(true),
 	}
 
-	ctx, cancel := createContext()
+	ctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	_, err := c.Indexes().CreateMany(ctx, []mongo.IndexModel{indexID, indexName, indexOwner})
 	if err != nil {
@@ -642,7 +591,7 @@ func (*MongoRecipeDB) createDefaultRecipeIndex(c *mongo.Collection) error {
 	return err
 }
 
-func (*MongoRecipeDB) createTextIndex(c *mongo.Collection) error {
+func (*MongoRecipeStore) createTextIndex(ctx context.Context, c *mongo.Collection) error {
 	textIndex := mongo.IndexModel{
 		Keys: bson.D{
 			{Key: "name", Value: 1},
@@ -652,21 +601,17 @@ func (*MongoRecipeDB) createTextIndex(c *mongo.Collection) error {
 		Options: options.Index().SetUnique(false),
 	}
 
-	ctx, cancel := createContext()
+	ctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
 	defer cancel()
 	_, err := c.Indexes().CreateOne(ctx, textIndex)
 
 	return err
 }
 
-func (m *MongoRecipeDB) getRecipesCollection() *mongo.Collection {
+func (m *MongoRecipeStore) getRecipesCollection() *mongo.Collection {
 	return m.mongoClient.Client.Database(DATABASE).Collection(RECIPES)
 }
 
-func (m *MongoRecipeDB) getPictureCollection() *mongo.Collection {
+func (m *MongoRecipeStore) getPictureCollection() *mongo.Collection {
 	return m.mongoClient.Client.Database(DATABASE).Collection(PICTURES)
-}
-
-func createContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 10*time.Second)
 }

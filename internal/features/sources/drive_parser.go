@@ -18,11 +18,22 @@ import (
 	"github.com/ottenwbe/recipes-manager/models"
 )
 
+const (
+	// maxPicturesPerRecipe caps how many images of one exported document are
+	// fetched and stored, so a crafted document cannot amplify into many
+	// outbound requests.
+	maxPicturesPerRecipe = 20
+	// maxPictureBytesPerRecipe caps the total base64 size of stored pictures
+	// per recipe (20 MiB).
+	maxPictureBytesPerRecipe = 20 << 20
+)
+
 // driveRecipeParser parses an html document to identify recipes
 type driveRecipeParser struct {
 	descriptionBuffer bytes.Buffer
 	recipe            *models.Recipe
 	pictures          map[string]*models.RecipePicture
+	pictureBytes      int
 	lastErr           error
 	parseState        parseState
 }
@@ -116,15 +127,33 @@ func (p *driveRecipeParser) handleStartToken(tagName string, hasMore bool, token
 		p.nextState(imgState)
 		log.Debug("Entering image state... ")
 
-		name, img64 := extractImg(hasMore, tokenizer)
+		// Fetch only while under the per-recipe caps, so a crafted document
+		// cannot amplify into many outbound requests. extractImg always
+		// drains the tag attributes to keep the tokenizer in sync.
+		allowFetch := len(p.pictures) < maxPicturesPerRecipe && p.pictureBytes < maxPictureBytesPerRecipe
+		name, img64 := extractImg(hasMore, tokenizer, allowFetch)
 
 		p.recipe.PictureLink = append(p.recipe.PictureLink, name)
 		log.Debugf("img appending %v", name)
+		if img64 == "" {
+			// The download failed or was not allowed: keep the link, store no data.
+			break
+		}
+		if len(p.pictures) >= maxPicturesPerRecipe || p.pictureBytes+len(img64) > maxPictureBytesPerRecipe {
+			// Safety net: a single fetched image can exceed the remaining
+			// byte budget. Do not store it.
+			log.WithField("recipe", p.recipe.ID).Warn("Skipping image data: per-recipe picture limit reached")
+			break
+		}
+		p.pictureBytes += len(img64)
 		p.pictures[name] = &models.RecipePicture{ID: p.recipe.ID, Name: name, Picture: img64}
 	}
 }
 
-func extractImg(hasMore bool, tokenizer *html.Tokenizer) (string, string) {
+// extractImg reads an <img> tag's attributes. The src is downloaded only when
+// allowFetch is true; attributes are always drained so the tokenizer stays in
+// sync regardless.
+func extractImg(hasMore bool, tokenizer *html.Tokenizer, allowFetch bool) (string, string) {
 	var (
 		name  = ""
 		img64 = ""
@@ -136,12 +165,11 @@ func extractImg(hasMore bool, tokenizer *html.Tokenizer) (string, string) {
 
 		if string(key) == "alt" {
 			name = string(val)
-		} else if string(key) == "src" {
+		} else if string(key) == "src" && allowFetch {
 			img64, err = DownloadIMGAsBase64(string(val))
 			if err != nil {
 				log.WithError(err).Error("Could not download image")
 			}
-			log.Debugf("new image: %v", img64)
 		}
 	}
 	return name, img64

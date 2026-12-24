@@ -4,6 +4,7 @@ package sources
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ var _ = Describe("Account Source API", func() {
 	var (
 		mockService     *MockAccountSourceService
 		mockSyncService *MockSyncService
-		mockRecipes     recipes.RecipeDB
+		mockRecipes     recipes.RecipeStore
 		acc             *models.Account
 		newAPIHandler   func(middleware ...gin.HandlerFunc) http.Handler
 	)
@@ -355,11 +356,11 @@ func NewMockSyncService() *MockSyncService {
 	}
 }
 
-func (m *MockSyncService) SyncAccountSource(accountID models.AccID, sourceID string) error {
+func (m *MockSyncService) SyncAccountSource(ctx context.Context, accountID models.AccID, sourceID string) error {
 	return m.SyncAccountSourceFunc(accountID, sourceID)
 }
 
-func (m *MockSyncService) SyncWithCount(accountID models.AccID, sourceID string) (int, error) {
+func (m *MockSyncService) SyncWithCount(ctx context.Context, accountID models.AccID, sourceID string) (int, error) {
 	return m.SyncWithCountFunc(accountID, sourceID)
 }
 

@@ -1,6 +1,4 @@
-/*
- * MIT License - see LICENSE file for details
- */
+// SPDX-License-Identifier: MIT
 
 package recipes
 
@@ -8,56 +6,28 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
-	"strconv"
 
-	"github.com/google/uuid"
 	"github.com/ottenwbe/recipes-manager/internal/config"
 	"github.com/ottenwbe/recipes-manager/internal/features/account"
 	"github.com/ottenwbe/recipes-manager/internal/server"
-	"github.com/ottenwbe/recipes-manager/internal/server/auth"
-
 	"github.com/ottenwbe/recipes-manager/models"
 	log "github.com/sirupsen/logrus"
 )
 
-const (
-	// SERVINGS keyword used as part of the url
-	SERVINGS = "servings"
-	// RECIPE keyword used as part of the url
-	RECIPE = "recipe"
-	// NAME keyword used as part of the url
-	NAME = "name"
-	// INGREDIENT keyword used as part of the url
-	INGREDIENT = "ingredient"
-	// DESCRIPTION keyword used as part of the url
-	DESCRIPTION = "description"
-	// OWNER keyword used as part of the url
-	OWNER = "owner"
-)
-
-// Security Constants for input validation
-const (
-	MaxRecipeNameLength  = 200
-	MaxRecipeDescLength  = 5000
-	MaxSearchQueryLength = 200
-	MaxPictureNameLength = 255
-)
-
 // API for recipes
 type API struct {
-	handler  server.Handler
-	recipes  RecipeDB
-	accounts account.AccountRepository
+	handler server.Handler
+	service *service
+	cfg     config.RecipeConfig
 }
 
 // AddRecipesAPIToHandler constructs an API for recipes
-func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeDB, accountRepo account.AccountRepository) error {
+func AddRecipesAPIToHandler(handler server.Handler, recipesDB RecipeStore, accountRepo account.AccountRepository, cfg config.RecipeConfig) error {
 
 	api := &API{
-		handler:  handler,
-		recipes:  recipesDB,
-		accounts: accountRepo,
+		handler: handler,
+		service: newService(recipesDB, accountRepo),
+		cfg:     cfg,
 	}
 
 	api.prepareAPI()
@@ -77,7 +47,7 @@ func (rAPI *API) prepareV1API() {
 		return
 	}
 
-	if rAPI.recipes == nil {
+	if rAPI.service == nil || rAPI.service.store == nil {
 		log.WithField("Component", "Recipes API").Fatal("No persistence defined")
 		return
 	}
@@ -125,11 +95,11 @@ func (rAPI *API) prepareV1API() {
 // @Failure 401 {object} map[string]string
 // @Router /recipes-count [get]
 func (rAPI *API) getNumberOfRecipes(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
-	num := rAPI.recipes.Num(acc.ID)
+	num := rAPI.service.Num(c.Request.Context(), acc.ID)
 	log.Debugf("Number of Recipes %v", num)
 	c.JSON(http.StatusOK, num)
 }
@@ -142,23 +112,28 @@ func (rAPI *API) getNumberOfRecipes(c *server.APICallContext) {
 // @Param name path string true "Name of Picture"
 // @Produce json
 // @Success 200 {object} models.RecipePicture
+// @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe}/pictures/{name} [get]
 func (rAPI *API) getRecipePicture(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
 
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
 	name := c.Param(NAME)
+	if len(name) > models.MaxPictureNameLength {
+		c.JSON(http.StatusBadRequest, server.H{"error": "picture name too long", "max_length": models.MaxPictureNameLength})
+		return
+	}
 
 	// The scoped Picture call only returns a picture when the recipe is
 	// accessible to the account (public or owned). A missing recipe, a
 	// foreign private recipe and a missing picture all yield the same 404,
 	// which prevents resource enumeration.
-	picture := rAPI.recipes.Picture(recipeID, name, acc.ID)
+	picture := rAPI.service.Picture(c.Request.Context(), recipeID, name, acc.ID)
 	if picture.ID == models.InvalidRecipeID() {
 		log.WithFields(log.Fields{
 			"recipe_id":    recipeID,
@@ -177,20 +152,26 @@ func (rAPI *API) getRecipePicture(c *server.APICallContext) {
 // @Param servings query int false "Number of Servings"
 // @Produce json
 // @Success 200 {object} models.Recipe
+// @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Router /recipes-random [get]
 func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
 
 	query := c.Request.URL.Query()
-	servings := extractServings(query)
+	servings, err := extractServings(query)
+	if err != nil {
+		log.WithError(err).Warn("Invalid servings query parameter")
+		c.JSON(http.StatusBadRequest, server.H{"error": "invalid servings parameter"})
+		return
+	}
 
 	// Scoped query: only recipes accessible to the account are considered
-	recipe := rAPI.recipes.Random(acc.ID)
+	recipe := rAPI.service.Random(c.Request.Context(), acc.ID)
 
 	if recipe.ID == models.InvalidRecipeID() {
 		c.JSON(http.StatusNotFound, server.H{"error": "no accessible recipes found"})
@@ -198,15 +179,9 @@ func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 	}
 
 	// Populate owner name
-	if recipe.Owner != models.AccID(uuid.Nil) && rAPI.accounts != nil {
-		if accData, err := rAPI.accounts.GetAccountByID(recipe.Owner); err == nil && accData != nil {
-			recipe.OwnerName = accData.Name
-		}
-	}
+	rAPI.service.populateOwnerName(recipe)
 
-	if servings > 0 {
-		recipe.ScaleTo(servings)
-	}
+	rAPI.service.scaleToServings(recipe, servings)
 
 	c.JSON(http.StatusOK, recipe)
 }
@@ -222,7 +197,7 @@ func (rAPI *API) getRandomRecipe(c *server.APICallContext) {
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe}/pictures [get]
 func (rAPI *API) getRecipePictures(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -231,12 +206,12 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 
 	// Scoped Get: a missing recipe and a foreign private recipe both yield
 	// the same 404 (anti-enumeration)
-	if recipe := rAPI.recipes.Get(recipeID, acc.ID); recipe.ID == models.InvalidRecipeID() {
+	if recipe := rAPI.service.Get(c.Request.Context(), recipeID, acc.ID); recipe.ID == models.InvalidRecipeID() {
 		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
 		return
 	}
 
-	pictures := rAPI.recipes.Pictures(recipeID, acc.ID)
+	pictures := rAPI.service.Pictures(c.Request.Context(), recipeID, acc.ID)
 	c.JSON(http.StatusOK, pictures)
 }
 
@@ -250,18 +225,24 @@ func (rAPI *API) getRecipePictures(c *server.APICallContext) {
 // @Param owner query string false "Filter by owner account id (UUID)"
 // @Produce json
 // @Success 200 {object} models.RecipeList
+// @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Router /recipes [get]
 func (rAPI *API) getRecipes(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
 
 	query := c.Request.URL.Query()
 
-	searchFilter := extractSearchFilter(query)
+	searchFilter, err := extractSearchFilter(query)
+	if err != nil {
+		log.WithError(err).Warn("Invalid search query parameter")
+		c.JSON(http.StatusBadRequest, server.H{"error": "invalid search parameter"})
+		return
+	}
 
 	debugFilterJSON, _ := json.Marshal(searchFilter)
 	log.WithField("json", string(debugFilterJSON)).Debug("Get Recipes")
@@ -270,7 +251,7 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 	// (public + the account's own private recipes) are returned, combined
 	// with the search filter. Filtering by another owner simply yields that
 	// owner's public recipes — private recipes of other accounts never leak.
-	c.JSON(http.StatusOK, rAPI.recipes.IDs(searchFilter, acc.ID))
+	c.JSON(http.StatusOK, rAPI.service.IDs(c.Request.Context(), searchFilter, acc.ID))
 }
 
 // getMyRecipes example
@@ -282,14 +263,14 @@ func (rAPI *API) getRecipes(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string
 // @Router /recipes/me [get]
 func (rAPI *API) getMyRecipes(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
 
-	recipes := rAPI.recipes.ListByOwner(acc.ID)
+	recipes := rAPI.service.ListByOwner(c.Request.Context(), acc.ID)
 	// Populate owner names
-	rAPI.populateOwnerNames(recipes)
+	rAPI.service.populateOwnerNames(recipes)
 	c.JSON(http.StatusOK, recipes)
 }
 
@@ -301,12 +282,13 @@ func (rAPI *API) getMyRecipes(c *server.APICallContext) {
 // @Param recipe path string true "models.Recipe ID"
 // @Produce json
 // @Success 200 {object} models.Recipe
+// @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe} [get]
 func (rAPI *API) getRecipe(c *server.APICallContext) {
 	// Phase 1: Require authentication for all recipe read operations
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -315,11 +297,16 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 	recipeID := models.NewRecipeIDFromString(recipeIDS)
 
 	query := c.Request.URL.Query()
-	servings := extractServings(query)
+	servings, err := extractServings(query)
+	if err != nil {
+		log.WithError(err).Warn("Invalid servings query parameter")
+		c.JSON(http.StatusBadRequest, server.H{"error": "invalid servings parameter"})
+		return
+	}
 
 	// Scoped Get: a missing recipe and a foreign private recipe both yield
 	// the same 404 (anti-enumeration)
-	recipe := rAPI.recipes.Get(recipeID, acc.ID)
+	recipe := rAPI.service.Get(c.Request.Context(), recipeID, acc.ID)
 
 	if recipe.ID == models.InvalidRecipeID() {
 		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeIDS})
@@ -327,15 +314,9 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 	}
 
 	// Populate owner name
-	if recipe.Owner != models.AccID(uuid.Nil) && rAPI.accounts != nil {
-		if accData, err := rAPI.accounts.GetAccountByID(recipe.Owner); err == nil && accData != nil {
-			recipe.OwnerName = accData.Name
-		}
-	}
+	rAPI.service.populateOwnerName(recipe)
 
-	if servings > 0 {
-		recipe.ScaleTo(servings)
-	}
+	rAPI.service.scaleToServings(recipe, servings)
 
 	c.JSON(http.StatusOK, recipe)
 }
@@ -354,7 +335,7 @@ func (rAPI *API) getRecipe(c *server.APICallContext) {
 // @Router /recipes/{recipe} [put]
 func (rAPI *API) putRecipe(c *server.APICallContext) {
 
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -362,60 +343,17 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 	recipeID := models.NewRecipeIDFromString(c.Param(RECIPE))
 	log.WithField("id", recipeID).Debug("Put models.Recipe called")
 
-	// 1. Check if the recipe exists and is owned by the account; a foreign
-	// or missing recipe yields a uniform 404 (anti-enumeration)
-	existing := rAPI.recipes.GetByOwner(recipeID, acc.ID)
-	if existing.ID == models.InvalidRecipeID() {
-		c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
-		return
-	}
-
-	// 2. Bind the request body
 	var recipe models.Recipe
 	if err := c.BindJSON(&recipe); err != nil {
 		c.JSON(http.StatusBadRequest, server.H{"error": "invalid json format"})
 		return
 	}
 
-	// 3. Validate input using security constants
-	if len(recipe.Name) > MaxRecipeNameLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength})
+	if err := rAPI.service.Update(c.Request.Context(), acc, recipeID, &recipe); err != nil {
+		writeServiceError(c, err, "could not update recipe")
 		return
 	}
-	if len(recipe.Description) > MaxRecipeDescLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "recipe description too long", "max_length": MaxRecipeDescLength})
-		return
-	}
-	// Servings validation: ensure it's within reasonable bounds (1-100)
-	// Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0
-	if recipe.Servings < 1 || recipe.Servings > 100 {
-		c.JSON(http.StatusBadRequest, server.H{"error": "servings must be between 1 and 100"})
-		return
-	}
-	// Validate/normalize visibility: empty means public (legacy clients)
-	if recipe.Visibility == "" {
-		recipe.Visibility = models.VisibilityPublic
-	}
-	if recipe.Visibility != models.VisibilityPublic && recipe.Visibility != models.VisibilityPrivate {
-		c.JSON(http.StatusBadRequest, server.H{"error": "invalid visibility value", "id": recipeID})
-		return
-	}
-
-	// 4. Perform the update; the ID from the URL is authoritative and the
-	// owner cannot be changed via update. UpdateByOwner makes the ownership
-	// check atomic with the update (race-safe); it maps to the same uniform
-	// 404 as the pre-check above.
-	recipe.ID = recipeID          // Ensure the ID from the URL is used, not from the body
-	recipe.Owner = existing.Owner // The owner cannot be changed via update
-	if err := rAPI.recipes.UpdateByOwner(recipeID, acc.ID, &recipe); err != nil {
-		if errors.Is(err, ErrNotFoundOrNotOwned) {
-			c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, server.H{"error": "could not update recipe"})
-	} else {
-		c.Status(http.StatusNoContent)
-	}
+	c.Status(http.StatusNoContent)
 }
 
 // postRecipes example
@@ -429,7 +367,7 @@ func (rAPI *API) putRecipe(c *server.APICallContext) {
 // @Failure 401 {object} map[string]string
 // @Router /recipes [post]
 func (rAPI *API) postRecipes(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -440,35 +378,11 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 		return
 	}
 
-	// SECURITY: Enforce input validation using security constants
-	if len(recipe.Name) > MaxRecipeNameLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "recipe name too long", "max_length": MaxRecipeNameLength})
+	if err := rAPI.service.Create(c.Request.Context(), acc, &recipe); err != nil {
+		writeServiceError(c, err, "could not persist recipe")
 		return
 	}
-	if len(recipe.Description) > MaxRecipeDescLength {
-		c.JSON(http.StatusBadRequest, server.H{"error": "recipe description too long", "max_length": MaxRecipeDescLength})
-		return
-	}
-	// Servings validation: ensure it's within reasonable bounds (1-100)
-	// Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0
-	if recipe.Servings < 1 || recipe.Servings > 100 {
-		c.JSON(http.StatusBadRequest, server.H{"error": "servings must be between 1 and 100"})
-		return
-	}
-
-	recipe.ID = models.NewRecipeID() // Assign a new ID, ignoring any client-provided ID
-	// Owner is always the authenticated account (dev mode yields the nil-UUID placeholder)
-	recipe.Owner = acc.ID
-	recipe.OwnerName = acc.Name
-	// Set default visibility to public if not specified
-	if recipe.Visibility == "" {
-		recipe.Visibility = models.VisibilityPublic
-	}
-	if err := rAPI.recipes.Insert(&recipe); err != nil {
-		c.JSON(http.StatusInternalServerError, server.H{"error": "could not persist recipe"})
-	} else {
-		c.JSON(http.StatusCreated, recipe)
-	}
+	c.JSON(http.StatusCreated, recipe)
 }
 
 // deleteRecipe example
@@ -482,7 +396,7 @@ func (rAPI *API) postRecipes(c *server.APICallContext) {
 // @Failure 404 {object} map[string]string
 // @Router /recipes/{recipe} [delete]
 func (rAPI *API) deleteRecipe(c *server.APICallContext) {
-	acc, ok := requireAccount(c)
+	acc, ok := requireAccount(c, rAPI.cfg)
 	if !ok {
 		return
 	}
@@ -492,144 +406,26 @@ func (rAPI *API) deleteRecipe(c *server.APICallContext) {
 	// RemoveByOwner deletes atomically and only if the recipe is owned by
 	// the account; a foreign or missing recipe yields the same uniform 404
 	// (anti-enumeration)
-	if err := rAPI.recipes.RemoveByOwner(recipeID, acc.ID); err != nil {
-		if errors.Is(err, ErrNotFoundOrNotOwned) {
-			c.JSON(http.StatusNotFound, server.H{"error": "resource not found", "id": recipeID})
-			return
-		}
-		log.WithError(err).Error("Could not Delete models.Recipe")
-		c.JSON(http.StatusInternalServerError, server.H{"error": "could not delete recipe", "id": recipeID})
-	} else {
-		c.Status(http.StatusNoContent) // 204 is more idiomatic for a successful DELETE with no body
-	}
-}
-
-// currentAccount returns the account of the authenticated user from the gin
-// context (set by the auth middleware under account.AccountContextKey).
-// When keycloak authentication is disabled, operations require the explicit
-// security.allowUnauthenticatedWrites development setting, which allows the
-// API to be exercised without an authenticated account.
-//
-// In that development mode we return a placeholder account whose ID is the
-// nil UUID. This keeps acc non-nil so handlers can safely use acc.ID (e.g. for
-// visibility filtering and ownership checks) without special-casing nil;
-// recipes created in dev mode are owned by the nil UUID.
-func currentAccount(c *server.APICallContext) (*models.Account, error) {
-	if !config.Config.GetBool(auth.KeycloakEnabledCfg) {
-		if !config.Config.GetBool(auth.AllowUnauthenticatedWritesCfg) {
-			return nil, errors.New("authentication required")
-		}
-		return &models.Account{}, nil
-	}
-	value, exists := c.Get(account.AccountContextKey)
-	if !exists {
-		return nil, errors.New("authentication required")
-	}
-	acc, ok := value.(*models.Account)
-	if !ok || acc == nil {
-		return nil, errors.New("authentication required")
-	}
-	return acc, nil
-}
-
-// requireAccount returns the authenticated account for this request. On
-// authentication failure it writes the 401 response itself and returns
-// false, so handlers can simply:
-//
-//	acc, ok := requireAccount(c)
-//	if !ok {
-//		return
-//	}
-//
-// It never returns a nil account together with true (currentAccount either
-// fails or returns the dev-mode placeholder), so acc is safe to use after
-// the ok check.
-func requireAccount(c *server.APICallContext) (*models.Account, bool) {
-	acc, err := currentAccount(c)
-	if err != nil || acc == nil {
-		c.JSON(http.StatusUnauthorized, server.H{"error": "authentication required"})
-		return nil, false
-	}
-	return acc, true
-}
-
-func extractServings(query url.Values) int8 {
-	var servings int64 = -1
-	if len(query[SERVINGS]) > 0 {
-		servingsS := query[SERVINGS][0]
-		if num, err := strconv.ParseInt(servingsS, 10, 8); err == nil {
-			servings = num
-		} else {
-			log.WithError(err).Error("Could not convert the amount of servings requested")
-		}
-	}
-	return int8(servings)
-}
-
-func extractSearchString(query url.Values, param string) string {
-	var result = ""
-
-	if len(query[param]) > 0 {
-		result = query[param][0]
-	}
-
-	return result
-}
-
-func extractIngredientSearchArray(query url.Values) []string {
-	return query[INGREDIENT]
-}
-
-func extractSearchFilter(query url.Values) *models.RecipeSearchFilter {
-	return &models.RecipeSearchFilter{
-		Ingredient:  extractIngredientSearchArray(query),
-		Name:        extractSearchString(query, NAME),
-		Description: extractSearchString(query, DESCRIPTION),
-		Owner:       extractOwner(query),
-	}
-}
-
-func extractOwner(query url.Values) models.AccID {
-	owner := extractSearchString(query, OWNER)
-	if owner == "" {
-		return models.AccID(uuid.Nil)
-	}
-	id, err := uuid.Parse(owner)
-	if err != nil {
-		log.WithError(err).Error("Could not parse owner query parameter")
-		return models.AccID(uuid.Nil)
-	}
-	return models.AccID(id)
-}
-
-// populateOwnerNames adds the owner's name to each recipe by looking up the account
-func (rAPI *API) populateOwnerNames(recipes []*models.Recipe) {
-	if rAPI.accounts == nil {
+	if err := rAPI.service.RemoveByOwner(c.Request.Context(), recipeID, acc.ID); err != nil {
+		writeServiceError(c, err, "could not delete recipe")
 		return
 	}
+	c.Status(http.StatusNoContent) // 204 is more idiomatic for a successful DELETE with no body
+}
 
-	// Collect unique owner IDs
-	ownerIDs := make(map[models.AccID]bool)
-	for _, recipe := range recipes {
-		if recipe.Owner != models.AccID(uuid.Nil) {
-			ownerIDs[recipe.Owner] = true
-		}
+// writeServiceError maps a service error to the HTTP response: a
+// *validationError becomes a 400 with its body, ErrNotFoundOrNotOwned the
+// uniform 404 (anti-enumeration), anything else a 500 with fallbackMsg.
+func writeServiceError(c *server.APICallContext, err error, fallbackMsg string) {
+	var ve *validationError
+	if errors.As(err, &ve) {
+		c.JSON(http.StatusBadRequest, ve.body)
+		return
 	}
-
-	// Look up all unique owners
-	owners := make(map[models.AccID]*models.Account)
-	for ownerID := range ownerIDs {
-		if acc, err := rAPI.accounts.GetAccountByID(ownerID); err == nil && acc != nil {
-			owners[ownerID] = acc
-		}
+	if errors.Is(err, ErrNotFoundOrNotOwned) {
+		c.JSON(http.StatusNotFound, server.H{"error": "resource not found"})
+		return
 	}
-
-	// Populate owner names in recipes
-	for _, recipe := range recipes {
-		if recipe.Owner != models.AccID(uuid.Nil) {
-			if acc, ok := owners[recipe.Owner]; ok {
-				recipe.OwnerName = acc.Name
-			}
-		}
-	}
+	log.WithError(err).Error("Recipe service operation failed")
+	c.JSON(http.StatusInternalServerError, server.H{"error": fallbackMsg})
 }

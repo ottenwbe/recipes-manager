@@ -953,6 +953,15 @@ const docTemplate = `{
                             "$ref": "#/definitions/models.RecipeList"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
@@ -1060,6 +1069,15 @@ const docTemplate = `{
                             "$ref": "#/definitions/models.Recipe"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
@@ -1134,6 +1152,15 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.Recipe"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     },
                     "401": {
@@ -1336,6 +1363,15 @@ const docTemplate = `{
                             "$ref": "#/definitions/models.RecipePicture"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
@@ -1421,6 +1457,14 @@ const docTemplate = `{
                 "id": {
                     "description": "ID is the unique identifier for this account-source mapping\n(bson key \"id\" for consistency with the rest of the codebase, not \"_id\")",
                     "type": "string"
+                },
+                "lastSyncOperation": {
+                    "description": "LastSyncOperation is the kind of the last sync operation (import/export);\nempty when the source was never synced",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.SourceSyncOperation"
+                        }
+                    ]
                 },
                 "lastSyncedAt": {
                     "description": "LastSyncedAt is when the source was last synchronized",
@@ -1531,6 +1575,17 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "models.SourceSyncOperation": {
+            "type": "string",
+            "enum": [
+                "import",
+                "export"
+            ],
+            "x-enum-varnames": [
+                "SyncOperationImport",
+                "SyncOperationExport"
+            ]
         },
         "models.SourceSyncStatus": {
             "type": "string",

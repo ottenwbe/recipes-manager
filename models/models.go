@@ -282,6 +282,16 @@ const (
 	SyncStatusError SourceSyncStatus = "error"
 )
 
+// SourceSyncOperation is the kind of the last sync operation on a source
+type SourceSyncOperation string
+
+const (
+	// SyncOperationImport means the last operation imported recipes from the source
+	SyncOperationImport SourceSyncOperation = "import"
+	// SyncOperationExport means the last operation exported recipes to the source
+	SyncOperationExport SourceSyncOperation = "export"
+)
+
 // AccountSource represents a user's connection to an external recipe source
 type AccountSource struct {
 	// ID is the unique identifier for this account-source mapping
@@ -315,6 +325,10 @@ type AccountSource struct {
 
 	// SyncStatus is the current synchronization status
 	SyncStatus SourceSyncStatus `json:"syncStatus" bson:"syncStatus"`
+
+	// LastSyncOperation is the kind of the last sync operation (import/export);
+	// empty when the source was never synced
+	LastSyncOperation SourceSyncOperation `json:"lastSyncOperation,omitempty" bson:"lastSyncOperation,omitempty"`
 
 	// Enabled indicates if this source is active
 	Enabled bool `json:"enabled" bson:"enabled"`

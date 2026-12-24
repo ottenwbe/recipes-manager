@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	log "github.com/sirupsen/logrus"
 
@@ -99,8 +100,8 @@ func newDatabase() (db.DB, error) {
 	return database, nil
 }
 
-func newRecipeDatabase(database db.DB) (recipes.RecipeDB, error) {
-	recipesDB, err := recipes.NewRecipeDB(database)
+func newRecipeDatabase(database db.DB) (recipes.RecipeStore, error) {
+	recipesDB, err := recipes.NewRecipeStore(context.Background(), database)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +124,7 @@ func closeServer(server *server.Server) {
 
 // newHandler composes the API handler, including the authentication and all
 // the feature api registrations, from the configured dependencies
-func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository sources.Sources) (server.Handler, error) {
+func newHandler(database db.DB, recipesDB recipes.RecipeStore, srcRepository sources.Sources) (server.Handler, error) {
 	// Create account repository
 	accountRepo := account.NewMongoAccountRepository(database, config.Config)
 
@@ -157,7 +158,7 @@ func newHandler(database db.DB, recipesDB recipes.RecipeDB, srcRepository source
 	corsOrigin := config.Config.GetString(server.CorsOriginCfg)
 	handler := server.NewHandler(corsOrigin, account.NewAuthMiddleware(config.Config, accountRepo))
 
-	if err := recipes.AddRecipesAPIToHandler(handler, recipesDB, accountRepo); err != nil {
+	if err := recipes.AddRecipesAPIToHandler(handler, recipesDB, accountRepo, config.Config); err != nil {
 		return nil, err
 	}
 	sources.AddAccountSourcesAPIToHandler(handler, accountSourceService, syncService, recipesDB)

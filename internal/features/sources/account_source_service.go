@@ -192,6 +192,9 @@ func (s *DefaultAccountSourceService) UpdateAccountSource(accountID models.AccID
 	if lastSyncedAt, ok := updates["lastSyncedAt"].(time.Time); ok {
 		existing.LastSyncedAt = lastSyncedAt
 	}
+	if op, ok := updates["lastSyncOperation"].(models.SourceSyncOperation); ok {
+		existing.LastSyncOperation = op
+	}
 
 	if err := s.repository.UpdateAccountSource(existing); err != nil {
 		return nil, err
@@ -513,6 +516,18 @@ func (s *DefaultAccountSourceService) CompleteOAuthFlow(accountID models.AccID, 
 		}
 	}
 
+	// Persist the recipes folder ID on first connect, so later syncs resolve
+	// the folder by ID instead of by (potentially ambiguous) name. If the
+	// folder does not exist yet, keep the name-based fallback for syncs.
+	if accountSource.Config["folderId"] == "" {
+		if folderID, resolveErr := s.driveClient.ResolveRecipesFolderForAccount(accountID); resolveErr == nil {
+			accountSource.Config["folderId"] = folderID
+		} else {
+			log.WithError(resolveErr).Warn("Could not resolve recipes folder by name at connect time; sync will retry by name")
+		}
+	}
+	s.driveClient.SetRecipesFolderForAccount(accountID, accountSource.Config["folderId"])
+
 	// Update the account source to mark it as connected
 	accountSource.SyncStatus = models.SyncStatusSynced
 	accountSource.LastSyncedAt = time.Now()
@@ -630,6 +645,9 @@ func (s *DefaultAccountSourceService) EnsureSourceClient(accountID models.AccID,
 		if s.driveClient == nil {
 			return errors.New("no drive client configured")
 		}
+		// Restore the persisted recipes folder ID (in-memory state is lost
+		// across restarts)
+		s.driveClient.SetRecipesFolderForAccount(accountID, accountSource.Config["folderId"])
 		// Drive client should already be registered during OAuth flow
 		if err := s.sources.AddForAccount(
 			NewAccountSourceDescription(sid, accountSource.Name, s.driveClient.Version(), accountID),
