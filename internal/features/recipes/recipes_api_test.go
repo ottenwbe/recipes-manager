@@ -403,8 +403,10 @@ var _ = Describe("recipesAPI", func() {
 			resp, err := http.Post(apiBaseURL()+"/api/v1/recipes", "application/json", bytes.NewBuffer(recipeJSON))
 			Expect(err).ToNot(HaveOccurred())
 
-			retrievedRecipe, err := recipes.(*MongoRecipeStore).GetByName(context.Background(), POSTTEST)
-			Expect(err).ToNot(HaveOccurred())
+			ids := recipes.IDs(context.Background(), &models.RecipeSearchFilter{Name: POSTTEST}, nilOwner)
+			Expect(len(ids.Recipes)).To(Equal(1))
+			retrievedRecipe := recipes.Get(context.Background(), models.NewRecipeIDFromString(ids.Recipes[0]), nilOwner)
+			Expect(retrievedRecipe.ID).ToNot(Equal(models.InvalidRecipeID()))
 
 			Expect(resp.StatusCode).To(Equal(201))
 			Expect(retrievedRecipe.Servings).To(Equal(recipe.Servings))
@@ -467,13 +469,13 @@ var _ = Describe("recipesAPI", func() {
 			// post updated recipe
 			client := &http.Client{}
 			recipeJSON, _ = json.Marshal(recipe)
-			retrievedRecipe, _ := recipes.(*MongoRecipeStore).GetByName(context.Background(), POSTTEST)
+			retrievedRecipe, _ := getByName(recipes, POSTTEST)
 			request, _ := http.NewRequest(http.MethodPut, apiBaseURL()+"/api/v1/recipes/"+retrievedRecipe.ID.String(), bytes.NewBuffer(recipeJSON))
 			request.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(request)
 			Expect(err).ToNot(HaveOccurred())
 
-			retrievedRecipe, err = recipes.(*MongoRecipeStore).GetByName(context.Background(), POSTTEST)
+			retrievedRecipe, err = getByName(recipes, POSTTEST)
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(resp.StatusCode).To(Equal(204))

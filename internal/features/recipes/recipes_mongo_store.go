@@ -332,17 +332,6 @@ func (m *MongoRecipeStore) picturesOf(ctx context.Context, id models.RecipeID) m
 	return result
 }
 
-// Remove removes a recipe by id
-func (m *MongoRecipeStore) Remove(ctx context.Context, id models.RecipeID) error {
-	c := m.getRecipesCollection()
-
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, err := c.DeleteOne(ctx, bson.M{"id": id})
-
-	return err
-}
-
 // Picture returns the picture with the given name of the recipe if the recipe
 // is accessible to the given account, an invalid picture otherwise
 func (m *MongoRecipeStore) Picture(ctx context.Context, id models.RecipeID, name string, owner models.AccID) *models.RecipePicture {
@@ -385,7 +374,7 @@ func (m *MongoRecipeStore) AddPicture(ctx context.Context, pic *models.RecipePic
 
 	recipe.PictureLink = UniqueSlice(append(recipe.PictureLink, pic.Name))
 
-	err := m.Update(ctx, recipe.ID, recipe)
+	err := m.UpdateByOwner(ctx, pic.ID, owner, recipe)
 	if err != nil {
 		log.WithError(err).Error("Could not insert picture")
 		return err
@@ -442,22 +431,6 @@ func (m *MongoRecipeStore) Random(ctx context.Context, owner models.AccID) *mode
 	}
 
 	return recipes[0]
-}
-
-// Update a recipe with a given recipe id
-func (m *MongoRecipeStore) Update(ctx context.Context, id models.RecipeID, recipe *models.Recipe) error {
-
-	collection := m.getRecipesCollection()
-
-	c, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, err := collection.ReplaceOne(c, bson.M{"id": id}, recipe)
-	if err != nil {
-		log.WithError(err).Error("Could not update recipe")
-		return err
-	}
-
-	return nil
 }
 
 // UpdateByOwner atomically replaces a recipe only if it is owned by the given
@@ -538,31 +511,6 @@ func (m *MongoRecipeStore) Insert(ctx context.Context, recipe *models.Recipe) er
 // Ping MongoDB
 func (m *MongoRecipeStore) Ping() error {
 	return m.mongoClient.Ping()
-}
-
-// RemoveByName a recipe by name
-func (m *MongoRecipeStore) RemoveByName(ctx context.Context, name string) error {
-	c := m.getRecipesCollection()
-
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, err := c.DeleteOne(ctx, bson.M{"name": name})
-
-	return err
-}
-
-// GetByName a recipe from the database
-func (m *MongoRecipeStore) GetByName(ctx context.Context, name string) (*models.Recipe, error) {
-
-	collection := m.getRecipesCollection()
-
-	recipe := *models.NewInvalidRecipe()
-	c, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	cur := collection.FindOne(c, bson.M{"name": name})
-	err := cur.Decode(&recipe)
-
-	return &recipe, err
 }
 
 // Close the connection to the database

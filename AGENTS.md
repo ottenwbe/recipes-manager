@@ -173,10 +173,10 @@ touch another account's data:
    from `recipe.Owner`.
 4. **The owner is always an explicit `models.AccID` parameter.** The interface must not resolve
    the account from request context — it is also used by the sync service and by tests.
-5. **Unscoped helpers stay off the interface.** Methods that ignore accounts entirely
-   (`MongoRecipeStore`'s concrete `Update`, `Remove`, `GetByName`, `RemoveByName`) exist as
-   concrete methods for internal and test use only. Account-facing handlers must never call
-   them.
+5. **No unscoped helpers exist.** Methods that ignore accounts entirely (the former concrete
+   `Update`, `Remove`, `GetByName`, `RemoveByName` on `MongoRecipeStore`) were removed: every
+   mutation goes through the owned-only `ByOwner` methods, and tests use scoped lookups plus
+   `Clear()`. Do not reintroduce account-ignoring methods on the store.
 
 When adding a method to `Recipes`, first decide its scope (accessible vs. owned-only) and
 name it accordingly; update this convention only consciously. Source providers only ever
