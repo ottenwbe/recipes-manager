@@ -19,11 +19,11 @@ const (
 	MaxIngredientUnitLength = 20
 )
 
-// Validate checks the recipe invariants. An empty Visibility counts as
+// ValidateRecipe checks the recipe invariants. An empty Visibility counts as
 // public (callers normalize it to VisibilityPublic on write). The returned
 // error is descriptive and safe to show to clients.
 // Note: UnmarshalJSON ensures Servings defaults to 1 if not provided or 0.
-func (r *Recipe) Validate() error {
+func ValidateRecipe(r *Recipe) error {
 	if r.Name == "" {
 		return errors.New("recipe name is required")
 	}
@@ -56,8 +56,8 @@ func (r *Recipe) Validate() error {
 	return nil
 }
 
-// Validate checks the picture invariants.
-func (p *RecipePicture) Validate() error {
+// ValidateRecipePicture checks the picture invariants.
+func ValidateRecipePicture(p *RecipePicture) error {
 	if len(p.Name) > MaxPictureNameLength {
 		return fmt.Errorf("picture name too long (max %d characters)", MaxPictureNameLength)
 	}

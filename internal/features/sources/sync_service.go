@@ -280,7 +280,7 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 
 		// The same model invariants as the API write path; invalid source
 		// recipes are skipped (one bad document must not block the import)
-		if err := recipe.Validate(); err != nil {
+		if err := models.ValidateRecipe(recipe); err != nil {
 			log.WithError(err).WithField("recipeID", recipe.ID).Warn("Skipping invalid recipe from source")
 			skippedCount++
 			continue
@@ -301,7 +301,7 @@ func (s *SyncService) syncFromSource(accountID models.AccID, sourceID string, ac
 			if pic == nil {
 				continue
 			}
-			if err := pic.Validate(); err != nil {
+			if err := models.ValidateRecipePicture(pic); err != nil {
 				log.WithError(err).WithField("pictureName", pic.Name).Warn("Skipping invalid picture from source")
 				continue
 			}

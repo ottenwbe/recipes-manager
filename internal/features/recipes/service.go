@@ -65,10 +65,10 @@ func (s *service) RemoveByOwner(id models.RecipeID, owner models.AccID) error {
 }
 
 // validateRecipe validates a client-provided recipe payload via the model's
-// own invariants (models.Recipe.Validate). On failure it returns the error
+// own invariants (models.ValidateRecipe). On failure it returns the error
 // body for the 400 response; nil means the payload is valid.
 func (s *service) validateRecipe(recipe *models.Recipe) server.H {
-	if err := recipe.Validate(); err != nil {
+	if err := models.ValidateRecipe(recipe); err != nil {
 		return server.H{"error": err.Error()}
 	}
 	return nil
