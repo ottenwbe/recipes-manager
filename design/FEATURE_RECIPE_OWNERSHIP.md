@@ -70,7 +70,7 @@ type RecipeSearchFilter struct {
 ```
 
 The owner filter is combined with **AND** (not OR) in `RecipeToBsonM`
-(`internal/features/recipes/recipes_mongo_db.go`) and is also exposed as the
+(`internal/features/recipes/recipes_mongo_store.go`) and is also exposed as the
 `owner` query parameter on `GET /api/v1/recipes`.
 
 ---
@@ -81,7 +81,7 @@ The owner filter is combined with **AND** (not OR) in `RecipeToBsonM`
 
 **Collection: recipes**
 - Add `owner` field (type: `AccID` / `uuid.UUID`)
-- Create index on `owner` for efficient queries *(as built: added to `createDefaultRecipeIndex` in `recipes_mongo_db.go`, non-unique and sparse so legacy documents without `owner` are allowed)*:
+- Create index on `owner` for efficient queries *(as built: added to `createDefaultRecipeIndex` in `recipes_mongo_store.go`, non-unique and sparse so legacy documents without `owner` are allowed)*:
   ```go
   indexOwner := mongo.IndexModel{
       Keys:    bson.M{"owner": 1},
