@@ -17,6 +17,9 @@ const (
 	MaxIngredientsPerRecipe = 100
 	MaxIngredientNameLength = 100
 	MaxIngredientUnitLength = 20
+	// MinServings/MaxServings bound the recipe's servings value
+	MinServings = 1
+	MaxServings = 100
 )
 
 // ValidateRecipe checks the recipe invariants. An empty Visibility counts as
@@ -33,8 +36,8 @@ func ValidateRecipe(r *Recipe) error {
 	if len(r.Description) > MaxRecipeDescLength {
 		return fmt.Errorf("recipe description too long (max %d characters)", MaxRecipeDescLength)
 	}
-	if r.Servings < 1 || r.Servings > 100 {
-		return errors.New("servings must be between 1 and 100")
+	if r.Servings < MinServings || r.Servings > MaxServings {
+		return fmt.Errorf("servings must be between %d and %d", MinServings, MaxServings)
 	}
 	if r.Visibility != "" && r.Visibility != VisibilityPublic && r.Visibility != VisibilityPrivate {
 		return errors.New("invalid visibility value")

@@ -135,9 +135,9 @@ var _ = Describe("Validation Service", func() {
 
 		It("accepts the boundary servings values 1 and 100", func() {
 			recipe := validRecipe()
-			recipe.Servings = 1
+			recipe.Servings = models.MinServings
 			Expect(svc.validateRecipe(recipe)).To(BeNil())
-			recipe.Servings = 100
+			recipe.Servings = models.MaxServings
 			Expect(svc.validateRecipe(recipe)).To(BeNil())
 		})
 
@@ -159,7 +159,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("rejects servings below 1", func() {
 			recipe := validRecipe()
-			recipe.Servings = 0
+			recipe.Servings = models.MinServings - 1
 			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
 				"error": "servings must be between 1 and 100",
 			}))
@@ -167,7 +167,7 @@ var _ = Describe("Validation Service", func() {
 
 		It("rejects servings above 100", func() {
 			recipe := validRecipe()
-			recipe.Servings = 101
+			recipe.Servings = models.MaxServings + 1
 			Expect(svc.validateRecipe(recipe)).To(Equal(server.H{
 				"error": "servings must be between 1 and 100",
 			}))
@@ -218,7 +218,7 @@ var _ = Describe("Validation Service", func() {
 			store := newFakeStore()
 			svc := newService(store, nil)
 			recipe := validRecipe()
-			recipe.Servings = 0
+			recipe.Servings = models.MinServings - 1
 
 			err := svc.Create(context.Background(), acc, recipe)
 

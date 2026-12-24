@@ -51,9 +51,9 @@ var _ = Describe("Recipe validation", func() {
 
 	It("rejects servings outside 1-100", func() {
 		recipe := validRecipeForValidation()
-		recipe.Servings = 0
+		recipe.Servings = MinServings - 1
 		Expect(ValidateRecipe(recipe)).To(MatchError("servings must be between 1 and 100"))
-		recipe.Servings = 101
+		recipe.Servings = MaxServings + 1
 		Expect(ValidateRecipe(recipe)).To(MatchError("servings must be between 1 and 100"))
 	})
 
