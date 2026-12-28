@@ -4,7 +4,7 @@ ARG APP_VERSION="unknown"
 # Build container for the application.
 # Eases up the process of building for different target architectures.
 # To update: docker pull golang:1.27.5-alpine && docker inspect --format='{{index .RepoDigests 0}}' golang:1.27.5-alpine
-FROM docker.io/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
+FROM docker.io/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 ARG APP=recipes-manager
 ARG APP_VERSION
